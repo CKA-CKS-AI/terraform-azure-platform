@@ -48,7 +48,7 @@ resource "github_branch_protection" "main" {
   }
 }
 resource "github_repository_environment" "this" {
-  for_each            = toset(["dev", "test", "prod"])
+  for_each            = toset(["dev", "prod"])
   repository          = github_repository.this.name
   environment         = each.key
   prevent_self_review = each.key == "prod"

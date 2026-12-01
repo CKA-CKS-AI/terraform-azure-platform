@@ -16,7 +16,7 @@ module "federated_identity" {
   source                = "../modules/federated-identity"
   application_object_id = module.identity.application_object_id
   repository            = "${var.github_owner}/${var.github_repository}"
-  environments          = ["dev", "test", "prod"]
+  environments          = ["dev", "prod"]
   branches              = ["main"]
 }
 module "roles" {

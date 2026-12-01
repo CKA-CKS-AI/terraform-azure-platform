@@ -29,7 +29,7 @@ jobs:
       - name: Install Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.12.2
+          terraform_version: 1.11.4
 
       - name: Check formatting
         run: terraform fmt -check -recursive infrastructure modules/network modules/compute modules/storage modules/private-endpoint
