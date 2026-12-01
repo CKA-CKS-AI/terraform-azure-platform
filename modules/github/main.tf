@@ -13,6 +13,34 @@ variable "approver_team_slug" {
   nullable = true
   default  = null
 }
+variable "location" { type = string }
+variable "project" { type = string }
+variable "vm_login_group_object_id" {
+  type        = string
+  default     = null
+  nullable    = true
+  description = "Optional Microsoft Entra group object ID used for VM administrator access."
+}
+
+locals {
+  actions_variables = merge(
+    {
+      AZURE_CLIENT_ID         = var.application_client_id
+      AZURE_TENANT_ID         = var.tenant_id
+      AZURE_SUBSCRIPTION_ID   = var.subscription_id
+      AZURE_BACKEND_RG        = var.backend_resource_group
+      AZURE_BACKEND_STORAGE   = var.backend_storage_account
+      AZURE_BACKEND_CONTAINER = var.backend_container
+      AZURE_LOCATION          = var.location
+      AZURE_PROJECT           = var.project
+      AZURE_OWNER             = var.owner
+      AZURE_COST_CENTER       = var.cost_center
+    },
+    try(trimspace(var.vm_login_group_object_id), "") == "" ? {} : {
+      AZURE_VM_LOGIN_GROUP_OBJECT_ID = var.vm_login_group_object_id
+    }
+  )
+}
 
 data "github_team" "approvers" {
   count        = var.approver_team_slug == null ? 0 : 1
@@ -68,7 +96,7 @@ resource "github_repository_environment" "this" {
   }
 }
 resource "github_actions_variable" "values" {
-  for_each      = { AZURE_CLIENT_ID = var.application_client_id, AZURE_TENANT_ID = var.tenant_id, AZURE_SUBSCRIPTION_ID = var.subscription_id, AZURE_BACKEND_RG = var.backend_resource_group, AZURE_BACKEND_STORAGE = var.backend_storage_account, AZURE_BACKEND_CONTAINER = var.backend_container }
+  for_each      = local.actions_variables
   repository    = github_repository.this.name
   variable_name = each.key
   value         = each.value

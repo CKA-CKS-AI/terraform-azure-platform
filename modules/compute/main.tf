@@ -19,7 +19,7 @@ resource "azurerm_linux_virtual_machine" "this" {
   disable_password_authentication = true
   admin_ssh_key {
     username   = var.admin_username
-    public_key = var.ssh_public_key
+    public_key = var.bootstrap_ssh_public_key
   }
   os_disk {
     caching              = "ReadWrite"
@@ -34,6 +34,26 @@ resource "azurerm_linux_virtual_machine" "this" {
   boot_diagnostics {}
   identity { type = "SystemAssigned" }
   tags = var.tags
+}
+
+resource "azurerm_virtual_machine_extension" "entra_ssh" {
+  name                       = "AADSSHLoginForLinux"
+  virtual_machine_id         = azurerm_linux_virtual_machine.this.id
+  publisher                  = "Microsoft.Azure.ActiveDirectory"
+  type                       = "AADSSHLoginForLinux"
+  type_handler_version       = "1.0"
+  auto_upgrade_minor_version = true
+}
+
+resource "azurerm_role_assignment" "vm_administrator_login" {
+  count = try(trimspace(var.vm_login_group_object_id), "") == "" ? 0 : 1
+
+  scope                = azurerm_linux_virtual_machine.this.id
+  role_definition_name = "Virtual Machine Administrator Login"
+  principal_id         = var.vm_login_group_object_id
+  principal_type       = "Group"
+
+  depends_on = [azurerm_virtual_machine_extension.entra_ssh]
 }
 resource "azurerm_role_assignment" "blob_reader" {
   scope                = var.storage_account_id

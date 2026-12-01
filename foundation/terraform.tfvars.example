@@ -3,3 +3,6 @@ tenant_id = "00000000-0000-0000-0000-000000000000"
 github_owner = "your-org"
 owner = "platform-team@example.com"
 cost_center = "CC0000"
+project = "opella-infrastructure"
+# Optional: Microsoft Entra group object ID for VM administrator access.
+vm_login_group_object_id = null

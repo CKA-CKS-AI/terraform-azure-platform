@@ -50,6 +50,18 @@ variable "application" {
   default = "azure-platform"
 }
 
+variable "project" {
+  type    = string
+  default = "opella-infrastructure"
+}
+
+variable "vm_login_group_object_id" {
+  type        = string
+  default     = null
+  nullable    = true
+  description = "Optional Microsoft Entra group object ID for VM administrator login."
+}
+
 variable "role_scope" {
   type    = string
   default = null

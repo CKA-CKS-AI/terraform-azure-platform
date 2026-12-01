@@ -24,6 +24,12 @@ env:
   ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
   ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+  TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+  TF_VAR_project: ${{ vars.AZURE_PROJECT }}
+  TF_VAR_owner: ${{ vars.AZURE_OWNER }}
+  TF_VAR_cost_center: ${{ vars.AZURE_COST_CENTER }}
 
 concurrency:
   group: terraform-main
@@ -34,6 +40,9 @@ jobs:
     name: Plan ${{ inputs.environment }}
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    env:
+      TF_VAR_bootstrap_ssh_public_key: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
+      TF_VAR_vm_login_group_object_id: ${{ vars.AZURE_VM_LOGIN_GROUP_OBJECT_ID }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -89,6 +98,9 @@ jobs:
     needs: plan
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
+    env:
+      TF_VAR_bootstrap_ssh_public_key: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
+      TF_VAR_vm_login_group_object_id: ${{ vars.AZURE_VM_LOGIN_GROUP_OBJECT_ID }}
     environment:
       name: ${{ inputs.environment }}
     concurrency:

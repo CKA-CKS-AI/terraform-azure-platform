@@ -72,16 +72,17 @@ module "private_endpoint" {
 }
 
 module "compute" {
-  source              = "../modules/compute"
-  name                = "vm-opella-${var.environment}-${var.location}-001"
-  location            = var.location
-  resource_group_name = azurerm_resource_group.this.name
-  subnet_id           = module.network.subnet_ids["workload"]
-  admin_username      = var.admin_username
-  ssh_public_key      = var.ssh_public_key
-  vm_size             = var.vm_size
-  storage_account_id  = module.storage.id
-  tags                = local.tags
+  source                   = "../modules/compute"
+  name                     = "vm-opella-${var.environment}-${var.location}-001"
+  location                 = var.location
+  resource_group_name      = azurerm_resource_group.this.name
+  subnet_id                = module.network.subnet_ids["workload"]
+  admin_username           = var.admin_username
+  bootstrap_ssh_public_key = var.bootstrap_ssh_public_key
+  vm_login_group_object_id = var.vm_login_group_object_id
+  vm_size                  = var.vm_size
+  storage_account_id       = module.storage.id
+  tags                     = local.tags
 }
 
 module "monitoring" {

@@ -1,9 +1,22 @@
 .terraform/
 *.tfstate
 *.tfstate.*
+*.tfplan
+*.tfplan.txt
 *.tfvars
 !environments/*.tfvars
+environments/shared.tfvars
 !*.tfvars.example
 crash.log
 backend.hcl
 .terraform.lock.hcl
+
+# Local VM bootstrap credentials and private keys.
+*.pem
+*.key
+id_rsa
+id_rsa.pub
+id_ed25519
+id_ed25519.pub
+opella-bootstrap
+opella-bootstrap.pub

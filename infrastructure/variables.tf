@@ -50,9 +50,17 @@ variable "admin_username" {
   type    = string
   default = "azureadmin"
 }
-variable "ssh_public_key" {
-  type      = string
-  sensitive = true
+variable "bootstrap_ssh_public_key" {
+  type        = string
+  sensitive   = true
+  description = "Temporary Linux VM provisioning key. Supply only at execution time from a GitHub Actions secret; do not store it in tfvars files."
+}
+
+variable "vm_login_group_object_id" {
+  type        = string
+  default     = null
+  nullable    = true
+  description = "Optional Microsoft Entra group object ID granted Virtual Machine Administrator Login on the VM."
 }
 variable "vm_size" {
   type    = string
