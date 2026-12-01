@@ -1,0 +1,9 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!environments/*.tfvars
+!*.tfvars.example
+crash.log
+backend.hcl
+.terraform.lock.hcl

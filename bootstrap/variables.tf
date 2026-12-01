@@ -1,0 +1,61 @@
+variable "subscription_id" {
+  type      = string
+  sensitive = true
+}
+
+variable "tenant_id" {
+  type      = string
+  sensitive = true
+}
+
+variable "location" {
+  type    = string
+  default = "centralindia"
+}
+
+variable "name_prefix" {
+  type    = string
+  default = "opella-tf"
+}
+
+variable "github_owner" {
+  type = string
+}
+
+variable "github_repository" {
+  type    = string
+  default = "terraform-enterprise-platform"
+}
+
+variable "github_description" {
+  type    = string
+  default = "Enterprise Azure platform managed by Terraform"
+}
+
+variable "repository_visibility" {
+  type    = string
+  default = "public"
+}
+
+variable "owner" {
+  type = string
+}
+
+variable "cost_center" {
+  type = string
+}
+
+variable "application" {
+  type    = string
+  default = "azure-platform"
+}
+
+variable "role_scope" {
+  type    = string
+  default = null
+}
+
+variable "github_approver_team_slug" {
+  type    = string
+  default = null
+}

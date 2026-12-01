@@ -1,0 +1,12 @@
+environment                  = "prod"
+location                     = "eastus"
+project                      = "opella-infrastructure"
+owner                        = "platform-team@example.com"
+cost_center                  = "CC0000"
+subscription_id              = "REPLACE_WITH_SUBSCRIPTION_ID"
+tenant_id                    = "REPLACE_WITH_TENANT_ID"
+address_space                = ["10.20.0.0/16"]
+workload_subnet_cidr         = "10.20.1.0/24"
+private_endpoint_subnet_cidr = "10.20.2.0/24"
+storage_account_suffix       = "prod001"
+ssh_public_key               = "REPLACE_WITH_SSH_PUBLIC_KEY"

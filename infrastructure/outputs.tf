@@ -1,0 +1,11 @@
+output "resource_group_name" { value = azurerm_resource_group.this.name }
+output "vnet_id" { value = module.network.vnet_id }
+output "subnet_ids" { value = module.network.subnet_ids }
+output "vm_id" { value = module.compute.id }
+output "vm_private_ip" { value = module.compute.private_ip }
+output "storage_account_id" { value = module.storage.id }
+output "storage_account_name" { value = module.storage.name }
+output "private_endpoint_id" { value = module.private_endpoint.id }
+output "key_vault_id" { value = module.keyvault.id }
+output "log_analytics_workspace_id" { value = module.monitoring.workspace_id }
+output "recovery_services_vault_id" { value = module.recovery_vault.id }

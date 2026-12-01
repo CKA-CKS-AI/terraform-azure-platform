@@ -1,0 +1,42 @@
+locals { tags = { Environment = "bootstrap", Application = var.application, Owner = var.owner, CostCenter = var.cost_center, ManagedBy = "Terraform" } }
+module "backend" {
+  source          = "../modules/backend"
+  name_prefix     = var.name_prefix
+  location        = var.location
+  subscription_id = var.subscription_id
+  tags            = local.tags
+}
+module "identity" {
+  source         = "../modules/identity"
+  display_name   = "${var.name_prefix}-deployer"
+  identifier_uri = "api://${var.name_prefix}-deployer"
+  tags           = local.tags
+}
+module "federated_identity" {
+  source                = "../modules/federated-identity"
+  application_object_id = module.identity.application_object_id
+  repository            = "${var.github_owner}/${var.github_repository}"
+  environments          = ["dev", "test", "prod"]
+  branches              = ["main"]
+}
+module "roles" {
+  source                     = "../modules/role-assignment"
+  subscription_id            = var.subscription_id
+  principal_id               = module.identity.service_principal_object_id
+  role_scope                 = coalesce(var.role_scope, "/subscriptions/${var.subscription_id}")
+  backend_storage_account_id = module.backend.storage_account_id
+}
+module "github" {
+  source                  = "../modules/github"
+  owner                   = var.github_owner
+  repository_name         = var.github_repository
+  description             = var.github_description
+  visibility              = var.repository_visibility
+  application_client_id   = module.identity.application_client_id
+  tenant_id               = var.tenant_id
+  subscription_id         = var.subscription_id
+  backend_resource_group  = module.backend.resource_group_name
+  backend_storage_account = module.backend.storage_account_name
+  backend_container       = module.backend.container_name
+  approver_team_slug      = var.github_approver_team_slug
+}
