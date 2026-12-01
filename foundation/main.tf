@@ -1,4 +1,4 @@
-locals { tags = { Environment = "bootstrap", Application = var.application, Owner = var.owner, CostCenter = var.cost_center, ManagedBy = "Terraform" } }
+locals { tags = { Environment = "foundation", Application = var.application, Owner = var.owner, CostCenter = var.cost_center, ManagedBy = "Terraform" } }
 module "backend" {
   source          = "../modules/backend"
   name_prefix     = var.name_prefix

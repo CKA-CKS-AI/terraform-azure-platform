@@ -9,6 +9,10 @@ resource "azurerm_private_endpoint" "this" {
     is_manual_connection           = false
     subresource_names              = ["blob"]
   }
+  private_dns_zone_group {
+    name                 = "blob-dns-zone-group"
+    private_dns_zone_ids = [azurerm_private_dns_zone.blob.id]
+  }
   tags = var.tags
 }
 resource "azurerm_private_dns_zone" "blob" {
@@ -23,9 +27,4 @@ resource "azurerm_private_dns_zone_virtual_network_link" "this" {
   virtual_network_id    = var.vnet_id
   registration_enabled  = false
   tags                  = var.tags
-}
-resource "azurerm_private_dns_zone_group" "this" {
-  name                 = "blob-dns-zone-group"
-  private_endpoint_id  = azurerm_private_endpoint.this.id
-  private_dns_zone_ids = [azurerm_private_dns_zone.blob.id]
 }

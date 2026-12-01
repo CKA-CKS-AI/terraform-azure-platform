@@ -35,7 +35,6 @@ resource "azurerm_monitor_diagnostic_setting" "this" {
     for_each = data.azurerm_monitor_diagnostic_categories.this[each.key].metrics
     content {
       category = enabled_metric.value
-      enabled  = true
     }
   }
 }
