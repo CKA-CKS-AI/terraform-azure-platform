@@ -8,7 +8,7 @@
 environments/shared.tfvars
 !*.tfvars.example
 crash.log
-backend.hcl
+/backend.hcl
 .terraform.lock.hcl
 
 # Local VM bootstrap credentials and private keys.

@@ -22,9 +22,19 @@ variable "github_owner" {
   type = string
 }
 
+variable "github_owner_id" {
+  type        = string
+  description = "Immutable numeric ID of the GitHub organization that owns the repository."
+}
+
 variable "github_repository" {
   type    = string
   default = "terraform-enterprise-platform"
+}
+
+variable "github_repository_id" {
+  type        = string
+  description = "Immutable numeric ID of the GitHub repository."
 }
 
 variable "github_description" {
