@@ -4,7 +4,7 @@
 *.tfplan
 *.tfplan.txt
 *.tfvars
-!environments/*.tfvars
+!environments/**/*.tfvars
 environments/shared.tfvars
 !*.tfvars.example
 crash.log
