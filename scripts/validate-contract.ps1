@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Environment)
-$tfvars = Join-Path $PSScriptRoot "..\environments\$Environment.tfvars"
+$tfvars = Join-Path $PSScriptRoot "..\environments\$Environment\terraform.tfvars"
 if (!(Test-Path $tfvars)) { throw "Unknown environment: $Environment" }
 $text = Get-Content -Raw $tfvars
 if ($text -notmatch 'address_space') { throw "address_space is required" }
