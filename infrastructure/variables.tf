@@ -64,7 +64,7 @@ variable "vm_login_group_object_id" {
 }
 variable "vm_size" {
   type    = string
-  default = "Standard_B1s"
+  default = "Standard_B1ls"
 }
 variable "storage_account_suffix" {
   type        = string
