@@ -6,6 +6,9 @@ variable "diagnostic_resource_ids" {
   type    = map(string)
   default = {}
 }
+variable "compute_resource_id" {
+  type = string
+}
 resource "azurerm_log_analytics_workspace" "this" {
   name                = "${var.name}-law"
   location            = var.location
@@ -38,5 +41,26 @@ resource "azurerm_monitor_diagnostic_setting" "this" {
     }
   }
 }
+
+resource "azurerm_monitor_metric_alert" "vm_cpu_high" {
+  name                = "${var.name}-vm-cpu-high"
+  resource_group_name = var.resource_group_name
+  scopes              = [var.compute_resource_id]
+  description         = "Average VM CPU usage is above 80% for 15 minutes."
+  severity            = 2
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  auto_mitigate       = true
+
+  criteria {
+    metric_namespace = "Microsoft.Compute/virtualMachines"
+    metric_name      = "Percentage CPU"
+    aggregation      = "Average"
+    operator         = "GreaterThan"
+    threshold        = 80
+  }
+}
+
 output "workspace_id" { value = azurerm_log_analytics_workspace.this.id }
 output "workspace_name" { value = azurerm_log_analytics_workspace.this.name }
+output "vm_cpu_alert_id" { value = azurerm_monitor_metric_alert.vm_cpu_high.id }

@@ -7,16 +7,16 @@ resource "azurerm_private_endpoint" "this" {
     name                           = "${var.name}-connection"
     private_connection_resource_id = var.target_resource_id
     is_manual_connection           = false
-    subresource_names              = ["blob"]
+    subresource_names              = [var.subresource_name]
   }
   private_dns_zone_group {
-    name                 = "blob-dns-zone-group"
+    name                 = var.private_dns_zone_group_name
     private_dns_zone_ids = [azurerm_private_dns_zone.blob.id]
   }
   tags = var.tags
 }
 resource "azurerm_private_dns_zone" "blob" {
-  name                = "privatelink.blob.core.windows.net"
+  name                = var.private_dns_zone_name
   resource_group_name = var.resource_group_name
   tags                = var.tags
 }

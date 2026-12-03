@@ -46,6 +46,17 @@ variable "cost_center" {
 variable "address_space" { type = list(string) }
 variable "workload_subnet_cidr" { type = string }
 variable "private_endpoint_subnet_cidr" { type = string }
+variable "bastion_subnet_cidr" {
+  type        = string
+  description = "CIDR for the AzureBastionSubnet; must be /26 or larger."
+  validation {
+    condition = can(cidrhost(var.bastion_subnet_cidr, 0)) && try(
+      tonumber(split("/", var.bastion_subnet_cidr)[1]) <= 26,
+      false
+    )
+    error_message = "bastion_subnet_cidr must be a valid CIDR with a /26 or larger address range."
+  }
+}
 variable "admin_username" {
   type    = string
   default = "azureadmin"

@@ -21,6 +21,17 @@ resource "azurerm_management_lock" "resource_group" {
   scope      = azurerm_resource_group.this.id
   lock_level = "CanNotDelete"
   notes      = "Environment resource group is protected from accidental deletion."
+  depends_on = [
+    module.network,
+    module.bastion,
+    module.storage,
+    module.keyvault,
+    module.private_endpoint,
+    module.private_endpoint_keyvault,
+    module.compute,
+    module.monitoring,
+    module.recovery_vault,
+  ]
 }
 
 module "network" {
@@ -32,14 +43,139 @@ module "network" {
   subnets = {
     workload = {
       address_prefixes = [var.workload_subnet_cidr]
-      security_rules   = []
+      security_rules = [{
+        name                   = "AllowSshFromBastion"
+        priority               = 100
+        direction              = "Inbound"
+        access                 = "Allow"
+        protocol               = "Tcp"
+        source_address_prefix  = var.bastion_subnet_cidr
+        destination_port_range = "22"
+      }]
     }
     private-endpoints = {
       address_prefixes = [var.private_endpoint_subnet_cidr]
       security_rules   = []
     }
+    bastion = {
+      address_prefixes = [var.bastion_subnet_cidr]
+      security_rules = [
+        {
+          name                   = "AllowHttpsInbound"
+          priority               = 100
+          direction              = "Inbound"
+          access                 = "Allow"
+          protocol               = "Tcp"
+          source_address_prefix  = "Internet"
+          destination_port_range = "443"
+        },
+        {
+          name                   = "AllowGatewayManagerInbound"
+          priority               = 110
+          direction              = "Inbound"
+          access                 = "Allow"
+          protocol               = "Tcp"
+          source_address_prefix  = "GatewayManager"
+          destination_port_range = "443"
+        },
+        {
+          name                       = "AllowBastionInbound8080"
+          priority                   = 120
+          direction                  = "Inbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          source_address_prefix      = "VirtualNetwork"
+          destination_address_prefix = "VirtualNetwork"
+          destination_port_range     = "8080"
+        },
+        {
+          name                       = "AllowBastionInbound5701"
+          priority                   = 130
+          direction                  = "Inbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          source_address_prefix      = "VirtualNetwork"
+          destination_address_prefix = "VirtualNetwork"
+          destination_port_range     = "5701"
+        },
+        {
+          name                   = "AllowAzureLoadBalancerInbound"
+          priority               = 140
+          direction              = "Inbound"
+          access                 = "Allow"
+          protocol               = "Tcp"
+          source_address_prefix  = "AzureLoadBalancer"
+          destination_port_range = "443"
+        },
+        {
+          name                       = "AllowSshOutbound"
+          priority                   = 100
+          direction                  = "Outbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          destination_address_prefix = "VirtualNetwork"
+          destination_port_range     = "22"
+        },
+        {
+          name                       = "AllowRdpOutbound"
+          priority                   = 110
+          direction                  = "Outbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          destination_address_prefix = "VirtualNetwork"
+          destination_port_range     = "3389"
+        },
+        {
+          name                       = "AllowAzureCloudOutbound"
+          priority                   = 120
+          direction                  = "Outbound"
+          access                     = "Allow"
+          protocol                   = "Tcp"
+          destination_address_prefix = "AzureCloud"
+          destination_port_range     = "443"
+        },
+        {
+          name                       = "AllowBastionOutbound8080"
+          priority                   = 130
+          direction                  = "Outbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          source_address_prefix      = "VirtualNetwork"
+          destination_address_prefix = "VirtualNetwork"
+          destination_port_range     = "8080"
+        },
+        {
+          name                       = "AllowBastionOutbound5701"
+          priority                   = 140
+          direction                  = "Outbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          source_address_prefix      = "VirtualNetwork"
+          destination_address_prefix = "VirtualNetwork"
+          destination_port_range     = "5701"
+        },
+        {
+          name                       = "AllowHttpOutbound"
+          priority                   = 150
+          direction                  = "Outbound"
+          access                     = "Allow"
+          protocol                   = "*"
+          destination_address_prefix = "Internet"
+          destination_port_range     = "80"
+        }
+      ]
+    }
   }
   tags = local.tags
+}
+
+module "bastion" {
+  source              = "../modules/bastion"
+  name                = "bas-${local.name_prefix}"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.this.name
+  subnet_id           = module.network.subnet_ids["bastion"]
+  tags                = local.tags
 }
 
 module "storage" {
@@ -71,6 +207,20 @@ module "private_endpoint" {
   tags                = local.tags
 }
 
+module "private_endpoint_keyvault" {
+  source                      = "../modules/private-endpoint"
+  name                        = "pe-${local.name_prefix}-vault"
+  location                    = var.location
+  resource_group_name         = azurerm_resource_group.this.name
+  subnet_id                   = module.network.subnet_ids["private-endpoints"]
+  target_resource_id          = module.keyvault.id
+  vnet_id                     = module.network.vnet_id
+  private_dns_zone_group_name = "vault-dns-zone-group"
+  subresource_name            = "vault"
+  private_dns_zone_name       = "privatelink.vaultcore.azure.net"
+  tags                        = local.tags
+}
+
 module "compute" {
   source                   = "../modules/compute"
   name                     = "vm-opella-${var.environment}-${var.location}-001"
@@ -95,7 +245,8 @@ module "monitoring" {
     keyvault = module.keyvault.id
     compute  = module.compute.id
   }
-  tags = local.tags
+  compute_resource_id = module.compute.id
+  tags                = local.tags
 }
 
 module "recovery_vault" {
@@ -103,5 +254,6 @@ module "recovery_vault" {
   name                = "rsv-${local.name_prefix}"
   location            = var.location
   resource_group_name = azurerm_resource_group.this.name
+  virtual_machine_id  = module.compute.id
   tags                = local.tags
 }

@@ -6,10 +6,15 @@ on:
       - main
     paths:
       - infrastructure/**
+      - foundation/**
       - modules/**
       - environments/**
       - scripts/**
       - .github/workflows/**
+      - docs/**
+      - README.md
+      - .gitattributes
+      - .gitignore
 
 permissions:
   contents: read
@@ -32,17 +37,25 @@ jobs:
           terraform_version: 1.11.4
 
       - name: Check formatting
-        run: terraform fmt -check -recursive infrastructure modules/network modules/compute modules/storage modules/private-endpoint
+        run: terraform fmt -check -recursive
 
-      - name: Validate Terraform configuration
+      - name: Validate workload Terraform configuration
         working-directory: infrastructure
+        run: terraform init -backend=false -input=false && terraform validate
+
+      - name: Validate foundation Terraform configuration
+        working-directory: foundation
         run: terraform init -backend=false -input=false && terraform validate
 
       - name: Install TFLint
         uses: terraform-linters/setup-tflint@v4
 
       - name: Run TFLint
-        run: tflint --init && tflint --chdir=infrastructure && tflint --chdir=modules/network && tflint --chdir=modules/compute && tflint --chdir=modules/storage && tflint --chdir=modules/private-endpoint
+        run: |
+          tflint --init
+          for directory in foundation infrastructure modules/*; do
+            tflint --chdir="$directory"
+          done
 
       - name: Run tfsec
         uses: aquasecurity/tfsec-action@v1.0.3
@@ -50,4 +63,4 @@ jobs:
       - name: Run Checkov
         uses: bridgecrewio/checkov-action@v12
         with:
-          directory: infrastructure
+          directory: .

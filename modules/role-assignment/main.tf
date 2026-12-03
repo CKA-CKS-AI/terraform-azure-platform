@@ -9,7 +9,7 @@ variable "backend_storage_account_id" {
 resource "azurerm_role_definition" "deployer" {
   name        = "Terraform Enterprise Platform Deployer"
   scope       = "/subscriptions/${var.subscription_id}"
-  description = "Least-privilege role for Terraform platform deployment."
+  description = "Role for Terraform workload provisioning; review and narrow its actions and scope before production."
   permissions {
     actions = ["*/read", "Microsoft.Resources/subscriptions/resourceGroups/*", "Microsoft.Resources/deployments/*", "Microsoft.Network/*", "Microsoft.Storage/*", "Microsoft.KeyVault/*", "Microsoft.OperationalInsights/*", "Microsoft.RecoveryServices/*", "Microsoft.Insights/*", "Microsoft.Authorization/roleAssignments/*", "Microsoft.Authorization/locks/*", "Microsoft.ManagedIdentity/*"]
   }

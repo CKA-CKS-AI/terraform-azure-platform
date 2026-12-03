@@ -1,3 +1,11 @@
+terraform {
+  required_providers {
+    github = {
+      source = "integrations/github"
+    }
+  }
+}
+
 variable "owner" { type = string }
 variable "repository_name" { type = string }
 variable "description" { type = string }
@@ -15,31 +23,21 @@ variable "approver_team_slug" {
 }
 variable "location" { type = string }
 variable "project" { type = string }
-variable "vm_login_group_object_id" {
-  type        = string
-  default     = null
-  nullable    = true
-  description = "Optional Microsoft Entra group object ID used for VM administrator access."
-}
+variable "cost_center" { type = string }
 
 locals {
-  actions_variables = merge(
-    {
-      AZURE_CLIENT_ID         = var.application_client_id
-      AZURE_TENANT_ID         = var.tenant_id
-      AZURE_SUBSCRIPTION_ID   = var.subscription_id
-      AZURE_BACKEND_RG        = var.backend_resource_group
-      AZURE_BACKEND_STORAGE   = var.backend_storage_account
-      AZURE_BACKEND_CONTAINER = var.backend_container
-      AZURE_LOCATION          = var.location
-      AZURE_PROJECT           = var.project
-      AZURE_OWNER             = var.owner
-      AZURE_COST_CENTER       = var.cost_center
-    },
-    try(trimspace(var.vm_login_group_object_id), "") == "" ? {} : {
-      AZURE_VM_LOGIN_GROUP_OBJECT_ID = var.vm_login_group_object_id
-    }
-  )
+  actions_variables = {
+    AZURE_CLIENT_ID         = var.application_client_id
+    AZURE_TENANT_ID         = var.tenant_id
+    AZURE_SUBSCRIPTION_ID   = var.subscription_id
+    AZURE_BACKEND_RG        = var.backend_resource_group
+    AZURE_BACKEND_STORAGE   = var.backend_storage_account
+    AZURE_BACKEND_CONTAINER = var.backend_container
+    AZURE_LOCATION          = var.location
+    AZURE_PROJECT           = var.project
+    AZURE_OWNER             = var.owner
+    AZURE_COST_CENTER       = var.cost_center
+  }
 }
 
 data "github_team" "approvers" {
@@ -51,13 +49,21 @@ resource "github_repository" "this" {
   name                   = var.repository_name
   description            = var.description
   visibility             = var.visibility
-  default_branch         = "main"
   has_issues             = true
   has_projects           = false
   has_wiki               = false
-  vulnerability_alerts   = true
   delete_branch_on_merge = true
   auto_init              = true
+}
+
+resource "github_branch_default" "this" {
+  repository = github_repository.this.name
+  branch     = "main"
+}
+
+resource "github_repository_vulnerability_alerts" "this" {
+  repository = github_repository.this.name
+  enabled    = true
 }
 
 resource "github_branch_protection" "main" {

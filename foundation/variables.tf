@@ -65,13 +65,6 @@ variable "project" {
   default = "opella-infrastructure"
 }
 
-variable "vm_login_group_object_id" {
-  type        = string
-  default     = null
-  nullable    = true
-  description = "Optional Microsoft Entra group object ID for VM administrator login."
-}
-
 variable "role_scope" {
   type    = string
   default = null
@@ -80,4 +73,14 @@ variable "role_scope" {
 variable "github_approver_team_slug" {
   type    = string
   default = null
+}
+
+variable "subscription_monthly_budget" {
+  type        = number
+  default     = 100
+  description = "Subscription-wide monthly budget in the subscription billing currency."
+  validation {
+    condition     = var.subscription_monthly_budget > 0
+    error_message = "subscription_monthly_budget must be greater than zero."
+  }
 }
