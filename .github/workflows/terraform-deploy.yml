@@ -1,6 +1,27 @@
 name: Terraform deploy
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/workflows/terraform-deploy.yml
+      - infrastructure/**
+      - modules/bastion/**
+      - modules/compute/**
+      - modules/keyvault/**
+      - modules/monitoring/**
+      - modules/network/**
+      - modules/private-endpoint/**
+      - modules/recovery-vault/**
+      - modules/storage/**
+      - environments/dev/**
+      - scripts/close-backend-network.sh
+      - scripts/import-existing-dev-diagnostics.sh
+      - scripts/open-backend-network.sh
+      - scripts/terraform-init-with-retry.sh
+      - scripts/validate-contract.ps1
+      - scripts/verify-deployment.ps1
   workflow_dispatch:
     #checkov:skip=CKV_GHA_7:Input selects the environment; apply remains independently protected.
     inputs:
@@ -38,7 +59,7 @@ concurrency:
 
 jobs:
   plan:
-    name: Plan ${{ inputs.environment }}
+    name: Plan ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     env:
@@ -70,7 +91,7 @@ jobs:
         working-directory: infrastructure
         run: |
           bash ../scripts/terraform-init-with-retry.sh \
-            -backend-config=../environments/${{ inputs.environment }}/backend.hcl \
+            -backend-config=../environments/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}/backend.hcl \
             -backend-config="resource_group_name=${{ vars.AZURE_BACKEND_RG }}" \
             -backend-config="storage_account_name=${{ vars.AZURE_BACKEND_STORAGE }}" \
             -backend-config="container_name=${{ vars.AZURE_BACKEND_CONTAINER }}"
@@ -80,10 +101,10 @@ jobs:
         run: terraform validate
 
       - name: Validate environment contract
-        run: pwsh scripts/validate-contract.ps1 -Environment ${{ inputs.environment }}
+        run: pwsh scripts/validate-contract.ps1 -Environment ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
 
       - name: Import existing dev diagnostic settings into state
-        if: ${{ inputs.environment == 'dev' }}
+        if: ${{ github.event_name == 'push' || github.event.inputs.environment == 'dev' }}
         working-directory: infrastructure
         run: bash ../scripts/import-existing-dev-diagnostics.sh
 
@@ -99,19 +120,19 @@ jobs:
 
       - name: Create plan
         working-directory: infrastructure
-        run: terraform plan -input=false -var-file=../environments/${{ inputs.environment }}/terraform.tfvars -out=${{ inputs.environment }}.tfplan
+        run: terraform plan -input=false -var-file=../environments/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}/terraform.tfvars -out=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
 
       - name: Render readable plan
         working-directory: infrastructure
-        run: terraform show -no-color ${{ inputs.environment }}.tfplan > ${{ inputs.environment }}.tfplan.txt
+        run: terraform show -no-color ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan > ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan.txt
 
       - name: Upload reviewed plan
         uses: actions/upload-artifact@v4
         with:
-          name: terraform-plan-${{ inputs.environment }}-${{ github.sha }}
+          name: terraform-plan-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}-${{ github.sha }}
           path: |
-            infrastructure/${{ inputs.environment }}.tfplan
-            infrastructure/${{ inputs.environment }}.tfplan.txt
+            infrastructure/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
+            infrastructure/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -123,16 +144,16 @@ jobs:
         run: bash scripts/close-backend-network.sh
 
   apply:
-    name: Apply ${{ inputs.environment }}
+    name: Apply ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
     needs: plan
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     env:
       TF_VAR_bootstrap_ssh_public_key: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
     environment:
-      name: ${{ inputs.environment }}
+      name: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
     concurrency:
-      group: terraform-${{ inputs.environment }}
+      group: terraform-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
       cancel-in-progress: false
     steps:
       - name: Check out source
@@ -161,7 +182,7 @@ jobs:
         working-directory: infrastructure
         run: |
           bash ../scripts/terraform-init-with-retry.sh \
-            -backend-config=../environments/${{ inputs.environment }}/backend.hcl \
+            -backend-config=../environments/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}/backend.hcl \
             -backend-config="resource_group_name=${{ vars.AZURE_BACKEND_RG }}" \
             -backend-config="storage_account_name=${{ vars.AZURE_BACKEND_STORAGE }}" \
             -backend-config="container_name=${{ vars.AZURE_BACKEND_CONTAINER }}"
@@ -169,21 +190,21 @@ jobs:
       - name: Download reviewed plan
         uses: actions/download-artifact@v4
         with:
-          name: terraform-plan-${{ inputs.environment }}-${{ github.sha }}
+          name: terraform-plan-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}-${{ github.sha }}
           path: infrastructure
 
       - name: Apply reviewed plan
         working-directory: infrastructure
-        run: terraform apply -input=false ${{ inputs.environment }}.tfplan
+        run: terraform apply -input=false ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
 
       - name: Verify deployment outputs
-        run: pwsh scripts/verify-deployment.ps1 -Environment ${{ inputs.environment }}
+        run: pwsh scripts/verify-deployment.ps1 -Environment ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
 
       - name: Upload deployment outputs
         uses: actions/upload-artifact@v4
         with:
-          name: deployment-outputs-${{ inputs.environment }}-${{ github.sha }}
-          path: deployment-${{ inputs.environment }}-outputs.json
+          name: deployment-outputs-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}-${{ github.sha }}
+          path: deployment-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}-outputs.json
           if-no-files-found: error
           retention-days: 30
 
