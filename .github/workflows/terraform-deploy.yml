@@ -2,6 +2,7 @@ name: Terraform deploy
 
 on:
   workflow_dispatch:
+    #checkov:skip=CKV_GHA_7:Input selects dev or prod for a plan; apply remains independently protected.
     inputs:
       environment:
         description: Azure environment to deploy

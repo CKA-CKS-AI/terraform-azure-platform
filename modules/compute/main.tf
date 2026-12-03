@@ -10,6 +10,7 @@ resource "azurerm_network_interface" "this" {
   tags = var.tags
 }
 resource "azurerm_linux_virtual_machine" "this" {
+  #checkov:skip=CKV_AZURE_50:The AADSSHLoginForLinux extension is required for Entra ID SSH sign-in.
   name                            = var.name
   resource_group_name             = var.resource_group_name
   location                        = var.location

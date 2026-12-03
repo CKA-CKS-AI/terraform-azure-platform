@@ -52,6 +52,7 @@ data "github_team" "approvers" {
 # are enabled by the separate github_repository_vulnerability_alerts resource.
 #tfsec:ignore:github-repositories-private tfsec:ignore:github-repositories-enable_vulnerability_alerts
 resource "github_repository" "this" {
+  #checkov:skip=CKV_GIT_1:Owner chose to keep this assignment repository public; infrastructure state is stored separately.
   name                   = var.repository_name
   description            = var.description
   visibility             = var.visibility
@@ -73,6 +74,7 @@ resource "github_repository_vulnerability_alerts" "this" {
 }
 
 resource "github_branch_protection" "main" {
+  #checkov:skip=CKV_GIT_5:The assignment requires one approval; a second approver is not configured.
   repository_id          = github_repository.this.node_id
   pattern                = "main"
   enforce_admins         = true

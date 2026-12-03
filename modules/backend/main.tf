@@ -18,6 +18,11 @@ resource "azurerm_resource_group" "this" {
   tags     = var.tags
 }
 resource "azurerm_storage_account" "this" {
+  #checkov:skip=CKV_AZURE_33:This backend does not use the Queue service.
+  #checkov:skip=CKV_AZURE_206:ZRS provides zone resilience; geo-redundancy cost is not approved.
+  #checkov:skip=CKV2_AZURE_1:Microsoft-managed encryption keys are retained; CMK lifecycle is out of scope.
+  #checkov:skip=CKV2_AZURE_33:GitHub-hosted runners cannot reach a private endpoint; CI temporarily allowlists the runner IP.
+  #checkov:skip=CKV2_AZURE_41:Terraform uses Azure AD auth and shared-key access is disabled; no SAS is issued.
   name                            = substr(replace("${var.name_prefix}tfstate", "-", ""), 0, 24)
   resource_group_name             = azurerm_resource_group.this.name
   location                        = var.location
@@ -26,6 +31,8 @@ resource "azurerm_storage_account" "this" {
   min_tls_version                 = "TLS1_2"
   https_traffic_only_enabled      = true
   allow_nested_items_to_be_public = false
+  public_network_access_enabled   = false
+  shared_access_key_enabled       = false
   blob_properties {
     versioning_enabled = true
     delete_retention_policy { days = 30 }
@@ -34,6 +41,7 @@ resource "azurerm_storage_account" "this" {
   tags = var.tags
 }
 resource "azurerm_storage_container" "this" {
+  #checkov:skip=CKV2_AZURE_21:Central diagnostic logging for the bootstrap state account is not provisioned in this root.
   name                  = "tfstate"
   storage_account_name  = azurerm_storage_account.this.name
   container_access_type = "private"

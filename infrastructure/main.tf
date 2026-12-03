@@ -241,9 +241,10 @@ module "monitoring" {
   location            = var.location
   resource_group_name = azurerm_resource_group.this.name
   diagnostic_resource_ids = {
-    storage  = module.storage.id
-    keyvault = module.keyvault.id
-    compute  = module.compute.id
+    storage      = module.storage.id
+    storage_blob = "${module.storage.id}/blobServices/default"
+    keyvault     = module.keyvault.id
+    compute      = module.compute.id
   }
   compute_resource_id = module.compute.id
   tags                = local.tags

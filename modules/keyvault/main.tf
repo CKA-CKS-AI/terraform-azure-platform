@@ -4,6 +4,7 @@ variable "resource_group_name" { type = string }
 variable "tenant_id" { type = string }
 variable "tags" { type = map(string) }
 resource "azurerm_key_vault" "this" {
+  #checkov:skip=CKV2_AZURE_32:Private endpoint for this vault is provisioned by the infrastructure root in a sibling module.
   name                          = var.name
   location                      = var.location
   resource_group_name           = var.resource_group_name
