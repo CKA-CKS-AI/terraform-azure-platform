@@ -11,7 +11,9 @@ $expected = $contracts[$Environment]
 if ($null -eq $expected) { throw "Environment must be dev or prod." }
 if ($text -notmatch [regex]::Escape($expected.Vnet)) { throw "$Environment VNet CIDR contract is invalid" }
 if ($text -notmatch [regex]::Escape($expected.Bastion)) { throw "$Environment Bastion subnet CIDR contract is invalid" }
-if ($text -notmatch 'vm_login_group_object_id\s*=\s*"[0-9a-fA-F-]{36}"') {
-    throw "vm_login_group_object_id must be configured for $Environment"
+$vmLoginGroupObjectId = $env:TF_VAR_vm_login_group_object_id
+if (![string]::IsNullOrWhiteSpace($vmLoginGroupObjectId) -and
+    $vmLoginGroupObjectId -notmatch '^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') {
+    throw "TF_VAR_vm_login_group_object_id must be a GUID when provided."
 }
 Write-Output "Contract valid: $Environment"

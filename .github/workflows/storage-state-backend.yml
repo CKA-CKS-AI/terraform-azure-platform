@@ -1,0 +1,330 @@
+name: Bootstrap Terraform state backend
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-main
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    name: Bootstrap or manage Terraform state backend
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+      ARM_USE_OIDC: "true"
+      ARM_USE_AZUREAD: "true"
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+      AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+      AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
+      AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID: ${{ vars.AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID }}
+      AZURE_LOCATION: ${{ vars.AZURE_LOCATION }}
+      AZURE_OWNER: ${{ vars.AZURE_OWNER }}
+      AZURE_COST_CENTER: ${{ vars.AZURE_COST_CENTER }}
+      TF_VAR_resource_group_name: ${{ vars.AZURE_BACKEND_RG }}
+      TF_VAR_storage_account_name: ${{ vars.AZURE_BACKEND_STORAGE }}
+      TF_VAR_container_name: ${{ vars.AZURE_BACKEND_CONTAINER }}
+      TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+      TF_VAR_terraform_principal_object_id: ${{ vars.AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID }}
+      TF_VAR_owner: ${{ vars.AZURE_OWNER }}
+      TF_VAR_cost_center: ${{ vars.AZURE_COST_CENTER }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+
+      - name: Validate backend configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ARM_CLIENT_ID:?Repository variable AZURE_CLIENT_ID is required.}"
+          : "${ARM_TENANT_ID:?Repository variable AZURE_TENANT_ID is required.}"
+          : "${ARM_SUBSCRIPTION_ID:?Repository variable AZURE_SUBSCRIPTION_ID is required.}"
+          : "${AZURE_BACKEND_RG:?Repository variable AZURE_BACKEND_RG is required.}"
+          : "${AZURE_BACKEND_STORAGE:?Repository variable AZURE_BACKEND_STORAGE is required.}"
+          : "${AZURE_BACKEND_CONTAINER:?Repository variable AZURE_BACKEND_CONTAINER is required.}"
+          : "${AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID:?Repository variable AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID is required.}"
+          : "${AZURE_LOCATION:?Repository variable AZURE_LOCATION is required.}"
+          : "${AZURE_OWNER:?Repository variable AZURE_OWNER is required.}"
+          : "${AZURE_COST_CENTER:?Repository variable AZURE_COST_CENTER is required.}"
+
+      - name: Azure login with OIDC
+        uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+
+      - name: Verify subscription RBAC prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          subscription_scope="/subscriptions/$ARM_SUBSCRIPTION_ID"
+          roles="$(az role assignment list \
+            --assignee-object-id "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" \
+            --all \
+            --subscription "$ARM_SUBSCRIPTION_ID" \
+            --query "[?scope=='$subscription_scope'].roleDefinitionName" \
+            --output tsv)"
+          condition="$(az role assignment list \
+            --assignee-object-id "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" \
+            --all \
+            --subscription "$ARM_SUBSCRIPTION_ID" \
+            --query "[?scope=='$subscription_scope' && roleDefinitionName=='Role Based Access Control Administrator'] | [0].condition" \
+            --output tsv)"
+          condition_version="$(az role assignment list \
+            --assignee-object-id "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" \
+            --all \
+            --subscription "$ARM_SUBSCRIPTION_ID" \
+            --query "[?scope=='$subscription_scope' && roleDefinitionName=='Role Based Access Control Administrator'] | [0].conditionVersion" \
+            --output tsv)"
+          missing=false
+          for role in "Contributor" "Locks Contributor" "Role Based Access Control Administrator"; do
+            if ! grep -Fqx "$role" <<<"$roles"; then
+              echo "Missing subscription-scoped role assignment: $role" >&2
+              missing=true
+            fi
+          done
+          if [[ "$missing" == "true" ]]; then
+            echo "Grant the required subscription roles before running backend bootstrap." >&2
+            exit 1
+          fi
+          if [[ "$condition_version" != "2.0" ]] ||
+            ! grep -Fqi "ba92f5b4-2d11-453d-a403-e96b0029c9fe" <<<"$condition" ||
+            ! grep -Fqi "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" <<<"$condition"; then
+            echo "The subscription-scoped Role Based Access Control Administrator grant must use condition v2 restricted to Storage Blob Data Contributor for this deployment identity." >&2
+            exit 1
+          fi
+          echo "Required subscription-scoped role assignments are present."
+
+      - name: Determine GitHub runner IP
+        id: runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          runner_ip="$(curl --ipv4 --fail --silent --show-error https://api.ipify.org)"
+          python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$runner_ip"
+          printf 'ipv4=%s\n' "$runner_ip" >> "$GITHUB_OUTPUT"
+
+      - name: Detect backend resources
+        id: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          account_exists=false
+          if [[ "$(az group exists --name "$AZURE_BACKEND_RG" --subscription "$ARM_SUBSCRIPTION_ID")" == "true" ]]; then
+            storage_id="$(az storage account list \
+              --resource-group "$AZURE_BACKEND_RG" \
+              --subscription "$ARM_SUBSCRIPTION_ID" \
+              --query "[?name=='$AZURE_BACKEND_STORAGE'] | [0].id" \
+              --output tsv)"
+            if [[ -n "$storage_id" && "$storage_id" != "None" ]]; then
+              account_exists=true
+            fi
+          fi
+          printf 'account_exists=%s\n' "$account_exists" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure deployment identity can access backend state
+        id: backend_role
+        if: ${{ steps.backend.outputs.account_exists == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          storage_scope="$(az storage account show \
+            --name "$AZURE_BACKEND_STORAGE" \
+            --resource-group "$AZURE_BACKEND_RG" \
+            --query id \
+            --output tsv)"
+          assignment_id="$(az role assignment list \
+            --assignee-object-id "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" \
+            --scope "$storage_scope" \
+            --query "[?roleDefinitionName=='Storage Blob Data Contributor' && scope=='$storage_scope'] | [0].id" \
+            --output tsv)"
+          if [[ -z "$assignment_id" || "$assignment_id" == "None" ]]; then
+            assignment_id="$(az role assignment create \
+              --assignee-object-id "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" \
+              --assignee-principal-type ServicePrincipal \
+              --role "Storage Blob Data Contributor" \
+              --scope "$storage_scope" \
+              --query id \
+              --output tsv)"
+          fi
+          printf 'id=%s\n' "$assignment_id" >> "$GITHUB_OUTPUT"
+
+      - name: Temporarily allow runner access to existing backend
+        if: ${{ steps.backend.outputs.account_exists == 'true' }}
+        shell: bash
+        env:
+          AZURE_BACKEND_RUNNER_IP: ${{ steps.runner.outputs.ipv4 }}
+          AZURE_BACKEND_CONTAINER: ''
+        run: bash scripts/open-backend-network.sh
+
+      - name: Detect existing remote management state
+        id: backend_state
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_exists=false
+          remote_state_exists=false
+          if [[ "${{ steps.backend.outputs.account_exists }}" == "true" ]]; then
+            container_result="$(az storage container exists \
+              --account-name "$AZURE_BACKEND_STORAGE" \
+              --name "$AZURE_BACKEND_CONTAINER" \
+              --auth-mode login \
+              --query exists \
+              --output tsv)"
+            if [[ "$container_result" == "true" ]]; then
+              container_exists=true
+              state_result="$(az storage blob exists \
+                --account-name "$AZURE_BACKEND_STORAGE" \
+                --container-name "$AZURE_BACKEND_CONTAINER" \
+                --name bootstrap.tfstate \
+                --auth-mode login \
+                --query exists \
+                --output tsv)"
+              if [[ "$state_result" == "true" ]]; then
+                remote_state_exists=true
+              fi
+            fi
+          fi
+          printf 'container_exists=%s\n' "$container_exists" >> "$GITHUB_OUTPUT"
+          printf 'remote_state_exists=%s\n' "$remote_state_exists" >> "$GITHUB_OUTPUT"
+
+      - name: Initialize local state for first-time bootstrap
+        if: ${{ steps.backend_state.outputs.remote_state_exists != 'true' }}
+        shell: bash
+        run: terraform -chdir=state-backend init -backend=false -input=false
+
+      - name: Initialize existing remote management state
+        if: ${{ steps.backend_state.outputs.remote_state_exists == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform -chdir=state-backend init -input=false -reconfigure \
+            -backend-config=backend.hcl \
+            -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
+            -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
+            -backend-config="container_name=$AZURE_BACKEND_CONTAINER"
+
+      - name: Import existing resources into first-run local state
+        if: ${{ steps.backend_state.outputs.remote_state_exists != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          import_if_missing() {
+            local address="$1"
+            local resource_id="$2"
+            if terraform -chdir=state-backend state list | grep -Fqx "$address"; then
+              echo "$address is already tracked."
+            else
+              terraform -chdir=state-backend import -input=false "$address" "$resource_id"
+            fi
+          }
+          if [[ "$(az group exists --name "$AZURE_BACKEND_RG" --subscription "$ARM_SUBSCRIPTION_ID")" == "true" ]]; then
+            import_if_missing \
+              module.backend.azurerm_resource_group.this \
+              "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$AZURE_BACKEND_RG"
+          fi
+          storage_scope="$(az storage account list \
+            --resource-group "$AZURE_BACKEND_RG" \
+            --subscription "$ARM_SUBSCRIPTION_ID" \
+            --query "[?name=='$AZURE_BACKEND_STORAGE'] | [0].id" \
+            --output tsv)"
+          if [[ -n "$storage_scope" && "$storage_scope" != "None" ]]; then
+            import_if_missing \
+              module.backend.azurerm_storage_account.this \
+              "$storage_scope"
+          fi
+          if [[ "${{ steps.backend_state.outputs.container_exists }}" == "true" ]]; then
+            import_if_missing \
+              module.backend.azurerm_storage_container.this \
+              "$storage_scope/blobServices/default/containers/$AZURE_BACKEND_CONTAINER"
+          fi
+          if [[ -n "$storage_scope" && "$storage_scope" != "None" ]]; then
+            lock_id="$(az lock list \
+              --resource-group "$AZURE_BACKEND_RG" \
+              --resource-name "$AZURE_BACKEND_STORAGE" \
+              --resource-type Microsoft.Storage/storageAccounts \
+              --query "[?name=='protect-tfstate'] | [0].id" \
+              --output tsv)"
+            if [[ -n "$lock_id" && "$lock_id" != "None" ]]; then
+              import_if_missing \
+                module.backend.azurerm_management_lock.this \
+                "$lock_id"
+            fi
+          fi
+          assignment_id="${{ steps.backend_role.outputs.id }}"
+          if [[ -n "$assignment_id" && "$assignment_id" != "None" ]]; then
+            import_if_missing \
+              'module.backend.azurerm_role_assignment.terraform_state[0]' \
+              "$assignment_id"
+          fi
+
+      - name: Create backend account and Blob role with local state
+        if: ${{ steps.backend_state.outputs.remote_state_exists != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform -chdir=state-backend apply -input=false -auto-approve \
+            -target=module.backend.azurerm_resource_group.this \
+            -target=module.backend.azurerm_storage_account.this \
+            -target='module.backend.azurerm_role_assignment.terraform_state[0]'
+
+      - name: Temporarily allow runner access to new backend
+        if: ${{ steps.backend_state.outputs.remote_state_exists != 'true' && steps.backend.outputs.account_exists != 'true' }}
+        shell: bash
+        env:
+          AZURE_BACKEND_RUNNER_IP: ${{ steps.runner.outputs.ipv4 }}
+          AZURE_BACKEND_CONTAINER: ''
+        run: bash scripts/open-backend-network.sh
+
+      - name: Create container and deletion lock with local state
+        if: ${{ steps.backend_state.outputs.remote_state_exists != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform -chdir=state-backend apply -input=false -auto-approve \
+            -target=module.backend.azurerm_storage_container.this \
+            -target=module.backend.azurerm_management_lock.this
+
+      - name: Validate, plan, and apply backend module
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform -chdir=state-backend validate
+          terraform -chdir=state-backend plan -input=false -out="$RUNNER_TEMP/backend.tfplan"
+          terraform -chdir=state-backend apply -input=false "$RUNNER_TEMP/backend.tfplan"
+
+      - name: Migrate first-run state into Azure Storage
+        if: ${{ steps.backend_state.outputs.remote_state_exists != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          terraform -chdir=state-backend init -input=false -migrate-state -force-copy \
+            -backend-config=backend.hcl \
+            -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
+            -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
+            -backend-config="container_name=$AZURE_BACKEND_CONTAINER"
+
+      - name: Restore backend network protection
+        if: always()
+        env:
+          AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+          AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+        run: bash scripts/close-backend-network.sh

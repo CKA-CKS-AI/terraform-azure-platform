@@ -50,6 +50,10 @@ fi
 
 az account set --subscription "$SUBSCRIPTION_ID"
 
+is_backend_managed_by() {
+  [[ "$1" == "bootstrap-state-backend.sh" || "$1" == "Terraform" ]]
+}
+
 GROUP_MANAGED_BY=$(az group show \
   --name "$RESOURCE_GROUP" \
   --query "tags.ManagedBy" \
@@ -59,7 +63,7 @@ GROUP_APPLICATION=$(az group show \
   --query "tags.Application" \
   --output tsv)
 
-if [[ "$GROUP_MANAGED_BY" != "bootstrap-state-backend.sh" || "$GROUP_APPLICATION" != "terraform-state" ]]; then
+if ! is_backend_managed_by "$GROUP_MANAGED_BY" || [[ "$GROUP_APPLICATION" != "terraform-state" ]]; then
   echo "Refusing to delete resource group '$RESOURCE_GROUP': expected bootstrap ownership tags were not found." >&2
   exit 1
 fi
@@ -102,7 +106,7 @@ APPLICATION=$(az storage account show \
   --query "tags.Application" \
   --output tsv)
 
-if [[ "$MANAGED_BY" != "bootstrap-state-backend.sh" || "$APPLICATION" != "terraform-state" ]]; then
+if ! is_backend_managed_by "$MANAGED_BY" || [[ "$APPLICATION" != "terraform-state" ]]; then
   echo "Refusing to delete '$STORAGE_ACCOUNT': expected bootstrap ownership tags were not found." >&2
   exit 1
 fi

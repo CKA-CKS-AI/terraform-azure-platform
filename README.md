@@ -2,7 +2,11 @@
 
 I built this Terraform project for an Azure infrastructure assignment. I deployed the dev workload environment; the Terraform configuration also includes a separate prod environment. The workload combines a private Linux VM, private access to Blob Storage and Key Vault, Entra ID access, monitoring, and VM backup.
 
-The `infrastructure/` root composes the workload modules into one resource group and virtual network. A separate `foundation/` root provides the remote state backend and GitHub deployment identity. GitHub Actions uses OIDC to authenticate to Azure, creates a plan, then applies that saved plan through a protected GitHub Environment.
+The `infrastructure/` root composes the workload modules into one resource group and virtual network. The repository also has a separate `foundation/` Terraform root for managing additional backend and GitHub identity resources; the workflows below do not apply it. GitHub Actions uses OIDC to authenticate to Azure, creates a plan, then applies that saved plan through a protected GitHub Environment.
+
+The `state-backend/` Terraform root calls only `modules/backend` and manages the state resource group, storage account, container, deletion lock, and deployment identity's Blob role. On its first run, **Bootstrap Terraform state backend** uses temporary runner-local state to create or import those resources, then migrates that state to `bootstrap.tfstate` in the same private state container. Later runs use that remote state directly. The workflow temporarily allows the GitHub runner through the storage firewall and restores the firewall afterward; it does not call `scripts/bootstrap-state-backend.sh` or apply the separate `foundation/` root.
+
+Before the first run, an Azure administrator must grant the deployment identity subscription `Contributor`, `Locks Contributor`, and `Role Based Access Control Administrator` constrained to assigning only `Storage Blob Data Contributor` to itself. The latter two subscription-scoped grants are broad; the role-assignment condition is essential. The workflow cannot create its own administrative permissions. Dispatch it from `main` before **Terraform deploy**. The deploy workflow stores environment state separately as `dev.tfstate` or `prod.tfstate` and requires an Actions secret named `AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY` containing the full SSH public key.
 
 ## Deployed architecture
 
