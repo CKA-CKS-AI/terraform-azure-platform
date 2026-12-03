@@ -32,7 +32,7 @@ module "roles" {
   source                     = "../modules/role-assignment"
   subscription_id            = var.subscription_id
   principal_id               = module.identity.service_principal_object_id
-  role_scope                 = coalesce(var.role_scope, "/subscriptions/${var.subscription_id}")
+  role_scope                 = var.role_scope
   backend_storage_account_id = module.backend.storage_account_id
 }
 module "github" {
