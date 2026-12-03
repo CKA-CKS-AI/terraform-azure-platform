@@ -48,6 +48,9 @@ data "github_team" "approvers" {
   slug         = var.approver_team_slug
   summary_only = true
 }
+# The public repository is intentional for this assignment; vulnerability alerts
+# are enabled by the separate github_repository_vulnerability_alerts resource.
+#tfsec:ignore:github-repositories-private tfsec:ignore:github-repositories-enable_vulnerability_alerts
 resource "github_repository" "this" {
   name                   = var.repository_name
   description            = var.description
@@ -70,9 +73,10 @@ resource "github_repository_vulnerability_alerts" "this" {
 }
 
 resource "github_branch_protection" "main" {
-  repository_id  = github_repository.this.node_id
-  pattern        = "main"
-  enforce_admins = true
+  repository_id          = github_repository.this.node_id
+  pattern                = "main"
+  enforce_admins         = true
+  require_signed_commits = true
 
   required_status_checks {
     strict   = true
