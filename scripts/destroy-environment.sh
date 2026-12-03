@@ -19,7 +19,8 @@ Options:
 
 The script displays a Terraform destroy plan and requires typing "destroy-<environment>"
 before applying it. Azure CLI credentials need access to the workload and remote state.
-The bootstrap SSH public key is read from TF_VAR_bootstrap_ssh_public_key or prompted for.
+The bootstrap SSH public key is read from TF_VAR_bootstrap_ssh_public_key or recovered
+from the existing VM in Terraform state. The script does not prompt for it.
 EOF
 }
 
@@ -120,16 +121,6 @@ if [[ -n "$SHARED_VAR_FILE" && ! -f "$SHARED_VAR_FILE" ]]; then
   exit 1
 fi
 
-if [[ -z "${TF_VAR_bootstrap_ssh_public_key:-}" ]]; then
-  read -r -p "Bootstrap SSH public key used for this environment: " TF_VAR_bootstrap_ssh_public_key
-fi
-
-if [[ -z "$TF_VAR_bootstrap_ssh_public_key" ]]; then
-  echo "A bootstrap SSH public key is required to evaluate the Terraform configuration." >&2
-  exit 2
-fi
-export TF_VAR_bootstrap_ssh_public_key
-
 az account set --subscription "$SUBSCRIPTION_ID"
 export ARM_SUBSCRIPTION_ID="$SUBSCRIPTION_ID"
 export ARM_USE_CLI=true
@@ -173,6 +164,25 @@ terraform init -input=false -reconfigure \
   -backend-config="resource_group_name=$BACKEND_RESOURCE_GROUP" \
   -backend-config="storage_account_name=$BACKEND_STORAGE_ACCOUNT" \
   -backend-config="container_name=$BACKEND_CONTAINER"
+
+if [[ -z "${TF_VAR_bootstrap_ssh_public_key:-}" ]]; then
+  VM_STATE="$(terraform state show -no-color module.compute.azurerm_linux_virtual_machine.this 2>/dev/null)" || {
+    echo "Could not recover the VM SSH public key from Terraform state." >&2
+    echo "Set TF_VAR_bootstrap_ssh_public_key to a valid OpenSSH public key and rerun." >&2
+    exit 2
+  }
+  TF_VAR_bootstrap_ssh_public_key="$(
+    sed -nE 's/^[[:space:]]*public_key[[:space:]]*=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p' <<<"$VM_STATE" |
+      head -n 1
+  )"
+fi
+
+if [[ -z "$TF_VAR_bootstrap_ssh_public_key" ]]; then
+  echo "Terraform state did not contain the VM SSH public key." >&2
+  echo "Set TF_VAR_bootstrap_ssh_public_key to a valid OpenSSH public key and rerun." >&2
+  exit 2
+fi
+export TF_VAR_bootstrap_ssh_public_key
 
 terraform plan -destroy -input=false "${VAR_ARGS[@]}" -out="$PLAN_FILE"
 terraform show -no-color "$PLAN_FILE"
