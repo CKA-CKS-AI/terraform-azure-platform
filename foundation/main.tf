@@ -1,9 +1,17 @@
-locals { tags = { Environment = "foundation", Application = var.application, Owner = var.owner, CostCenter = var.cost_center, ManagedBy = "Terraform" } }
+locals {
+  tags = {
+    Environment = "foundation"
+    Application = var.application
+    Owner       = var.owner
+    CostCenter  = var.cost_center
+    ManagedBy   = "Terraform"
+  }
+}
 module "backend" {
-  source          = "../modules/backend"
-  name_prefix     = var.name_prefix
-  location        = var.location
-  tags            = local.tags
+  source      = "../modules/backend"
+  name_prefix = var.name_prefix
+  location    = var.location
+  tags        = local.tags
 }
 module "identity" {
   source         = "../modules/identity"
