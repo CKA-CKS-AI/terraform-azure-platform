@@ -26,6 +26,7 @@ resource "azurerm_storage_account" "this" {
   tags = var.tags
 }
 resource "azurerm_storage_container" "this" {
+  #checkov:skip=CKV2_AZURE_21:StorageRead diagnostics target blobServices/default in the infrastructure root; this scan does not resolve that cross-module setting.
   name                  = var.container_name
   storage_account_id    = azurerm_storage_account.this.id
   container_access_type = "private"
