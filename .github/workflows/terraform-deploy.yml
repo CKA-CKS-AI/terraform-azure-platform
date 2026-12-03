@@ -62,6 +62,7 @@ jobs:
         env:
           AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
           AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+          AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
         run: bash scripts/open-backend-network.sh
 
       - name: Initialize Terraform
@@ -147,6 +148,7 @@ jobs:
         env:
           AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
           AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+          AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
         run: bash scripts/open-backend-network.sh
 
       - name: Initialize Terraform

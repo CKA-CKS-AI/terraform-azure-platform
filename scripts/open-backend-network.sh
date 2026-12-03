@@ -11,6 +11,7 @@ require_env() {
 
 require_env AZURE_BACKEND_RG
 require_env AZURE_BACKEND_STORAGE
+require_env AZURE_BACKEND_CONTAINER
 require_env RUNNER_TEMP
 require_env GITHUB_RUN_ID
 require_env GITHUB_RUN_ATTEMPT
@@ -116,5 +117,27 @@ if [[ "$PUBLIC_ACCESS" == "Disabled" ]]; then
     --only-show-errors \
     --output none
 fi
+
+echo "Waiting for Azure AD data-plane access to the state container"
+for attempt in {1..30}; do
+  if probe_error=$(az storage blob list \
+    --account-name "$AZURE_BACKEND_STORAGE" \
+    --container-name "$AZURE_BACKEND_CONTAINER" \
+    --auth-mode login \
+    --num-results 1 \
+    --only-show-errors \
+    --output none 2>&1); then
+    echo "State backend data-plane access is ready."
+    break
+  fi
+
+  if [[ "$attempt" == "30" ]]; then
+    echo "State backend access did not become available after five minutes." >&2
+    printf '%s\n' "$probe_error" >&2
+    exit 1
+  fi
+
+  sleep 10
+done
 
 echo "Temporarily enabled backend access for this runner; the existing public-access setting and firewall action will be restored by the cleanup step."
