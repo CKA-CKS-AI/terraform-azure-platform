@@ -1,6 +1,6 @@
 variable "display_name" { type = string }
 variable "identifier_uri" { type = string }
-variable "tags" { type = map(string) }
+
 resource "azuread_application" "this" {
   display_name     = var.display_name
   identifier_uris  = [var.identifier_uri]

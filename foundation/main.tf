@@ -17,7 +17,6 @@ module "identity" {
   source         = "../modules/identity"
   display_name   = "${var.name_prefix}-deployer"
   identifier_uri = "api://${var.name_prefix}-deployer"
-  tags           = local.tags
 }
 module "federated_identity" {
   source                = "../modules/federated-identity"
