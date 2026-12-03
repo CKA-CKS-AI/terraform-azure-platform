@@ -2,6 +2,7 @@ name: Terraform deploy
 
 on:
   workflow_dispatch:
+    #checkov:skip=CKV_GHA_7:Input selects dev or prod for a plan; apply remains independently protected.
     inputs:
       environment:
         description: Azure environment to deploy
@@ -62,6 +63,7 @@ jobs:
         env:
           AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
           AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+          AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
         run: bash scripts/open-backend-network.sh
 
       - name: Initialize Terraform
@@ -147,6 +149,7 @@ jobs:
         env:
           AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
           AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+          AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
         run: bash scripts/open-backend-network.sh
 
       - name: Initialize Terraform

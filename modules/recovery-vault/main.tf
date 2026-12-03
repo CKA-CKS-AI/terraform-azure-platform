@@ -10,7 +10,10 @@ resource "azurerm_recovery_services_vault" "this" {
   resource_group_name = var.resource_group_name
   sku                 = "Standard"
   storage_mode_type   = "GeoRedundant"
-  tags                = var.tags
+  identity {
+    type = "SystemAssigned"
+  }
+  tags = var.tags
 }
 
 resource "azurerm_management_lock" "this" {

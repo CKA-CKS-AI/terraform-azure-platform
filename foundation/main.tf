@@ -1,16 +1,22 @@
-locals { tags = { Environment = "foundation", Application = var.application, Owner = var.owner, CostCenter = var.cost_center, ManagedBy = "Terraform" } }
+locals {
+  tags = {
+    Environment = "foundation"
+    Application = var.application
+    Owner       = var.owner
+    CostCenter  = var.cost_center
+    ManagedBy   = "Terraform"
+  }
+}
 module "backend" {
-  source          = "../modules/backend"
-  name_prefix     = var.name_prefix
-  location        = var.location
-  subscription_id = var.subscription_id
-  tags            = local.tags
+  source      = "../modules/backend"
+  name_prefix = var.name_prefix
+  location    = var.location
+  tags        = local.tags
 }
 module "identity" {
   source         = "../modules/identity"
   display_name   = "${var.name_prefix}-deployer"
   identifier_uri = "api://${var.name_prefix}-deployer"
-  tags           = local.tags
 }
 module "federated_identity" {
   source                = "../modules/federated-identity"

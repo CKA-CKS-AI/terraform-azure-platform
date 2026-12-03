@@ -249,6 +249,16 @@ module "monitoring" {
   tags                = local.tags
 }
 
+resource "azurerm_monitor_diagnostic_setting" "storage_blob_read" {
+  name                       = "${local.name_prefix}-storage-blob-read"
+  target_resource_id         = "${module.storage.id}/blobServices/default"
+  log_analytics_workspace_id = module.monitoring.workspace_id
+
+  enabled_log {
+    category = "StorageRead"
+  }
+}
+
 module "recovery_vault" {
   source              = "../modules/recovery-vault"
   name                = "rsv-${local.name_prefix}"
