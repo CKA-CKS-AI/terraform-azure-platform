@@ -241,13 +241,22 @@ module "monitoring" {
   location            = var.location
   resource_group_name = azurerm_resource_group.this.name
   diagnostic_resource_ids = {
-    storage      = module.storage.id
-    storage_blob = "${module.storage.id}/blobServices/default"
-    keyvault     = module.keyvault.id
-    compute      = module.compute.id
+    storage  = module.storage.id
+    keyvault = module.keyvault.id
+    compute  = module.compute.id
   }
   compute_resource_id = module.compute.id
   tags                = local.tags
+}
+
+resource "azurerm_monitor_diagnostic_setting" "storage_blob_read" {
+  name                       = "${local.name_prefix}-storage-blob-read"
+  target_resource_id         = "${module.storage.id}/blobServices/default"
+  log_analytics_workspace_id = module.monitoring.workspace_id
+
+  enabled_log {
+    category = "StorageRead"
+  }
 }
 
 module "recovery_vault" {
