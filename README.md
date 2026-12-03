@@ -1,13 +1,63 @@
-# Opella Azure platform
+# Azure infrastructure assignment
 
-This repository deploys the Azure workload foundation from GitHub Actions. Terraform is not intended to be run from a developer workstation. Pull requests run validation checks; a merge to `main` creates a plan and applies that exact reviewed plan after GitHub Environment approval.
+I built this Terraform project for an Azure infrastructure assignment. I deployed the dev workload environment; the Terraform configuration also includes a separate prod environment. The workload combines a private Linux VM, private access to Blob Storage and Key Vault, Entra ID access, monitoring, and VM backup.
 
-The execution model, required values, state strategy, resource flow, and foundation prerequisites are documented in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+The `infrastructure/` root composes the workload modules into one resource group and virtual network. A separate `foundation/` root provides the remote state backend and GitHub deployment identity. GitHub Actions uses OIDC to authenticate to Azure, creates a plan, then applies that saved plan through a protected GitHub Environment.
 
-The active Terraform root is [infrastructure/](infrastructure/). The repository contains one deployable platform path; obsolete duplicate roots were removed to prevent drift and invalid configurations from entering review.
+## Deployed architecture
 
-Environment configuration is held in `environments/<environment>/`: `terraform.tfvars` contains only environment-specific values and `backend.hcl` defines that environment's separate remote state key. Local-only common test values stay in the Git-ignored `environments/shared.tfvars` file.
+```mermaid
+flowchart LR
+    Operator[Operator] -->|HTTPS| BastionIP[Public IP]
 
-For a one-time local state-backend bootstrap, use [scripts/bootstrap-state-backend.sh](scripts/bootstrap-state-backend.sh). To permanently delete that backend, its Terraform state, and its resource group, use [scripts/remove-state-backend.sh](scripts/remove-state-backend.sh). With no arguments, it targets the configured default subscription, storage account, and resource group without prompting. It verifies bootstrap ownership tags and refuses to delete a resource group containing other resources. These scripts use Azure CLI only for backend management; normal infrastructure deployment remains Terraform-driven.
+    subgraph RG[Workload resource group]
+        subgraph VNet[Virtual network]
+            subgraph BastionSubnet[AzureBastionSubnet]
+                Bastion[Azure Bastion]
+            end
+            subgraph WorkloadSubnet[Workload subnet]
+                VM[Ubuntu Linux VM<br/>private NIC]
+            end
+            subgraph PEsubnet[Private-endpoint subnet]
+                BlobPE[Blob private endpoint]
+                VaultPE[Key Vault private endpoint]
+            end
+        end
 
-Linux VM access uses a system-assigned managed identity, the `AADSSHLoginForLinux` extension, and Microsoft Entra ID RBAC. No SSH public key is stored in Terraform value files or GitHub repository variables. AzureRM requires an initial Linux VM credential; the one-time provisioning public key is therefore supplied only through the `AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY` GitHub Actions secret and is not used for normal operator access.
+        BlobDNS[Private DNS zone<br/>privatelink.blob.core.windows.net]
+        VaultDNS[Private DNS zone<br/>privatelink.vaultcore.azure.net]
+        Storage[Storage account<br/>private Blob container]
+        Vault[Azure Key Vault]
+        Logs[Log Analytics workspace]
+        Alert[VM CPU metric alert]
+        Backup[Recovery Services vault<br/>daily backup policy]
+    end
+
+    BastionIP --> Bastion
+    Bastion -->|SSH on port 22| VM
+    VM -->|Blob over HTTPS| BlobPE
+    BlobPE -->|Private Link| Storage
+    VaultPE -->|Private Link| Vault
+    BlobDNS -. linked to VNet; resolves Blob endpoint .-> BlobPE
+    VaultDNS -. linked to VNet .-> VaultPE
+
+    VM -. system-assigned identity<br/>Storage Blob Data Reader .-> Storage
+    EntraGroup[Microsoft Entra admin group] -->|Virtual Machine Administrator Login| VM
+
+    VM -. diagnostics .-> Logs
+    Storage -. diagnostics .-> Logs
+    Vault -. diagnostics .-> Logs
+    VM -. CPU metric .-> Alert
+    VM -. protected by daily policy .-> Backup
+```
+
+The VM has a private network interface and no public IP. An operator connects through Azure Bastion; the workload subnet's network security group allows SSH from the Bastion subnet. The Bastion subnet currently allows HTTPS from the `Internet` service tag.
+
+Blob Storage and Key Vault each have a private endpoint in the VNet's private-endpoint subnet and a private DNS zone linked to the VNet. The VM's system-assigned identity receives the Storage Blob Data Reader role on the storage account. Terraform creates a private endpoint for Key Vault, but it does not assign the VM a Key Vault role.
+
+## Main design choices
+
+- **Private workload and data access:** The VM has no public IP. Storage and Key Vault have public network access disabled; Storage also disables shared-key access and uses a private container.
+- **Identity-based access:** Entra ID is used for VM administrator login, and the VM identity is used for Blob read access. A bootstrap SSH public key is still required when provisioning the Linux VM.
+- **Monitoring and recovery:** Diagnostic settings send VM, storage, and Key Vault data to Log Analytics. A metric alert is configured for sustained VM CPU above 80%; no action group is configured. The Recovery Services vault uses a daily 23:00 UTC backup policy with 30-day retention.
+- **Deletion protection:** The workload resource group and Recovery Services vault have `CanNotDelete` locks. Storage uses locally redundant storage, and the Key Vault has soft delete and purge protection enabled.
