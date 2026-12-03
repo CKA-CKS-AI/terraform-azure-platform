@@ -66,8 +66,12 @@ variable "project" {
 }
 
 variable "role_scope" {
-  type    = string
-  default = null
+  type        = string
+  description = "Existing workload resource-group scope for the deployer role assignments."
+  validation {
+    condition     = can(regex("^/subscriptions/[0-9a-fA-F-]{36}/resourceGroups/[^/]+$", var.role_scope))
+    error_message = "role_scope must be an existing resource-group ARM ID, not a subscription or resource scope."
+  }
 }
 
 variable "github_approver_team_slug" {

@@ -2,7 +2,7 @@ name: Terraform deploy
 
 on:
   workflow_dispatch:
-    #checkov:skip=CKV_GHA_7:Inputs select the environment and an explicit dev state-recovery option; apply remains independently protected.
+    #checkov:skip=CKV_GHA_7:Input selects the environment; apply remains independently protected.
     inputs:
       environment:
         description: Azure environment to deploy
@@ -12,11 +12,6 @@ on:
         options:
           - dev
           - prod
-      import_existing_dev_diagnostics:
-        description: Import the three existing dev diagnostic settings into Terraform state after backend recovery
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -88,7 +83,7 @@ jobs:
         run: pwsh scripts/validate-contract.ps1 -Environment ${{ inputs.environment }}
 
       - name: Import existing dev diagnostic settings into state
-        if: ${{ inputs.environment == 'dev' && inputs.import_existing_dev_diagnostics }}
+        if: ${{ inputs.environment == 'dev' }}
         working-directory: infrastructure
         run: bash ../scripts/import-existing-dev-diagnostics.sh
 
