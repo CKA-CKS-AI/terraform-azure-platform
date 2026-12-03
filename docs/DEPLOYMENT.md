@@ -27,7 +27,7 @@ flowchart TD
     D --> E[Code review]
     E -->|Merge| F[main branch]
     F --> G[Run workflow on main]
-    G --> G1[Select dev by default or choose prod]
+    G --> G1[Auto dev on infrastructure merge; manual prod]
     G1 --> H[OIDC login to Microsoft Entra ID]
     H --> I[Terraform init against Azure Blob state]
     I --> J[Plan selected environment]
@@ -37,7 +37,7 @@ flowchart TD
     M --> N[Verify and upload outputs]
 ```
 
-The deploy workflow is started from GitHub Actions with an environment choice: `dev` or `prod`. The default selection is `dev`. Both environments use the same Azure subscription through `AZURE_SUBSCRIPTION_ID`; their Terraform state keys, resource groups, network ranges, and environment approvals remain isolated. The workflow refuses to run from any branch other than `main`. The selected apply job is assigned to the matching GitHub Environment; required reviewers configured on that environment are the approval gate.
+Workload infrastructure changes merged to `main` automatically start a `dev` plan. The Apply job waits at the protected `dev` GitHub Environment for reviewer approval. Production remains a manual dispatch from `main` after dev validation. Both environments use the same Azure subscription through `AZURE_SUBSCRIPTION_ID`; their Terraform state keys, resource groups, network ranges, and environment approvals remain isolated. The workflow refuses to run from any branch other than `main`. The selected apply job is assigned to the matching GitHub Environment; required reviewers configured on that environment are the approval gate.
 
 ## Workflow responsibilities
 
@@ -86,7 +86,7 @@ main branch
 
 The branch restriction is enforced in three places:
 
-- the workflow is manually dispatched with an explicit `dev` or `prod` choice;
+- workload infrastructure merges to `main` start a `dev` plan; production remains manually dispatched;
 - both plan and apply jobs have an explicit `github.ref == 'refs/heads/main'` condition;
 - the `plan` job has no GitHub Environment, so it does not request deployment approval;
 - the `apply` job references the selected GitHub Environment, so approval occurs immediately before apply.
