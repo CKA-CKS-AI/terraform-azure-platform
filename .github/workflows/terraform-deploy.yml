@@ -52,6 +52,7 @@ env:
   TF_VAR_project: ${{ vars.AZURE_PROJECT }}
   TF_VAR_owner: ${{ vars.AZURE_OWNER }}
   TF_VAR_cost_center: ${{ vars.AZURE_COST_CENTER }}
+  TF_VAR_vm_login_group_object_id: ${{ vars.AZURE_VM_LOGIN_GROUP_OBJECT_ID }}
 
 concurrency:
   group: terraform-main
