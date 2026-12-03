@@ -3,7 +3,6 @@ module "backend" {
   source          = "../modules/backend"
   name_prefix     = var.name_prefix
   location        = var.location
-  subscription_id = var.subscription_id
   tags            = local.tags
 }
 module "identity" {

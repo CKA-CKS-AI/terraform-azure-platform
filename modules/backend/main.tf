@@ -1,6 +1,16 @@
+terraform {
+  required_version = "~> 1.11.4"
+
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> 4.2"
+    }
+  }
+}
+
 variable "name_prefix" { type = string }
 variable "location" { type = string }
-variable "subscription_id" { type = string }
 variable "tags" { type = map(string) }
 resource "azurerm_resource_group" "this" {
   name     = "${var.name_prefix}-backend-rg"
