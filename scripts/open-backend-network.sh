@@ -21,8 +21,8 @@ if ! command -v az >/dev/null 2>&1 || ! az account show >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
-  echo "curl and python3 are required to determine and validate the runner's IPv4 egress." >&2
+if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
+  echo "curl, python3, and timeout are required to open and verify backend access." >&2
   exit 1
 fi
 
@@ -119,8 +119,8 @@ if [[ "$PUBLIC_ACCESS" == "Disabled" ]]; then
 fi
 
 echo "Waiting for Azure AD data-plane access to the state container"
-for attempt in {1..30}; do
-  if probe_error=$(az storage blob list \
+for attempt in {1..15}; do
+  if probe_error=$(timeout 15s az storage blob list \
     --account-name "$AZURE_BACKEND_STORAGE" \
     --container-name "$AZURE_BACKEND_CONTAINER" \
     --auth-mode login \
@@ -129,15 +129,22 @@ for attempt in {1..30}; do
     --output none 2>&1); then
     echo "State backend data-plane access is ready."
     break
+  else
+    probe_status=$?
   fi
 
-  if [[ "$attempt" == "30" ]]; then
-    echo "State backend access did not become available after five minutes." >&2
-    printf '%s\n' "$probe_error" >&2
+  if [[ "$attempt" == "15" ]]; then
+    echo "State backend access did not become available after 15 attempts." >&2
+    if [[ "$probe_status" -eq 124 ]]; then
+      echo "The final Azure Storage probe timed out; check backend network and firewall access." >&2
+    else
+      printf '%s\n' "$probe_error" >&2
+    fi
     exit 1
   fi
 
-  sleep 10
+  echo "Backend access probe $attempt/15 failed or timed out; retrying in 5 seconds."
+  sleep 5
 done
 
 echo "Temporarily enabled backend access for this runner; the existing public-access setting and firewall action will be restored by the cleanup step."

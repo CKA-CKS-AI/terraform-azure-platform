@@ -23,15 +23,44 @@ fi
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 INFRA_DIR="$REPO_ROOT/infrastructure"
-LOCATION="${TF_VAR_location:-eastus}"
-RESOURCE_GROUP="rg-opella-dev-${LOCATION,,}-001"
-
 if [[ ! -f "$REPO_ROOT/environments/dev/terraform.tfvars" ]]; then
   echo "Dev environment variables were not found." >&2
   exit 1
 fi
 
 cd "$INFRA_DIR"
+
+if ! config_json="$(printf '%s\n' \
+  'jsonencode({ environment = var.environment, location = var.location, suffix = var.storage_account_suffix })' |
+  terraform console -no-color -var-file=../environments/dev/terraform.tfvars)"; then
+  echo "Could not resolve dev resource names from the Terraform configuration." >&2
+  exit 1
+fi
+if ! config_lines="$(python3 -c '
+import json, sys
+config = json.loads(json.loads(sys.stdin.read()))
+if config["environment"] != "dev":
+    raise ValueError("The diagnostic importer only supports the dev environment")
+values = []
+for key in ("environment", "location", "suffix"):
+    value = config[key]
+    if not isinstance(value, str) or not value or "\n" in value or "\r" in value:
+        raise ValueError("Invalid Terraform value: " + key)
+    values.append(value)
+sys.stdout.buffer.write(("\n".join(values) + "\n").encode())
+' <<<"$config_json")"; then
+  echo "Could not parse dev resource names from Terraform console output." >&2
+  exit 1
+fi
+mapfile -t config <<<"$config_lines"
+ENVIRONMENT="${config[0]}"
+LOCATION="${config[1]}"
+SUFFIX="${config[2]}"
+RESOURCE_GROUP="rg-opella-${ENVIRONMENT}-${LOCATION}-001"
+NAME_PREFIX="opella-${ENVIRONMENT}"
+STORAGE_ACCOUNT="opella${ENVIRONMENT}${SUFFIX}"
+KEY_VAULT="kvopella${ENVIRONMENT}${SUFFIX}"
+VM_NAME="vm-opella-${ENVIRONMENT}-${LOCATION}-001"
 
 import_if_existing() {
   local address="$1"
@@ -73,7 +102,7 @@ import_if_existing() {
   fi
 
   if ! setting_exists="$(python3 -c \
-    'import json,sys; print(str(any(item.get("name") == sys.argv[1] for item in json.load(sys.stdin))).lower())' \
+    'import json,sys; sys.stdout.buffer.write(str(any(item.get("name") == sys.argv[1] for item in json.load(sys.stdin))).lower().encode())' \
     "$setting_name" <<<"$settings_json")"; then
     echo "Azure CLI returned invalid diagnostic-settings JSON for '$target_resource_id'." >&2
     return 1
@@ -92,20 +121,20 @@ import_if_existing() {
 
 import_if_existing \
   'module.monitoring.azurerm_monitor_diagnostic_setting.this["compute"]' \
-  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Compute/virtualMachines/vm-opella-dev-eastus-001" \
-  "opella-dev-compute-diagnostics"
+  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Compute/virtualMachines/$VM_NAME" \
+  "$NAME_PREFIX-compute-diagnostics"
 
 import_if_existing \
   'module.monitoring.azurerm_monitor_diagnostic_setting.this["keyvault"]' \
-  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.KeyVault/vaults/kvopelladevdev002" \
-  "opella-dev-keyvault-diagnostics"
+  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.KeyVault/vaults/$KEY_VAULT" \
+  "$NAME_PREFIX-keyvault-diagnostics"
 
 import_if_existing \
   'module.monitoring.azurerm_monitor_diagnostic_setting.this["storage"]' \
-  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/opelladevdev002" \
-  "opella-dev-storage-diagnostics"
+  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/$STORAGE_ACCOUNT" \
+  "$NAME_PREFIX-storage-diagnostics"
 
 import_if_existing \
   'azurerm_monitor_diagnostic_setting.storage_blob_read' \
-  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/opelladevdev002/blobServices/default" \
-  "opella-dev-storage-blob-read"
+  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/$STORAGE_ACCOUNT/blobServices/default" \
+  "$NAME_PREFIX-storage-blob-read"
