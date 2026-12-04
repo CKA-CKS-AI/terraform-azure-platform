@@ -1,3 +1,0 @@
-subscription_id     = "<subscription-id>"
-principal_id        = "<deployment-service-principal-object-id>"
-resource_group_name = "<existing-resource-group-name>"
