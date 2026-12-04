@@ -80,7 +80,7 @@ Start the **Terraform workload permissions** workflow for `dev` and review and a
 For the first run, if the roles already exist, enter their full Azure IDs in `existing_role_assignment_ids` as a JSON map with keys `rbac_administrator` and `locks_contributor`. Import both into the new state before Terraform manages them. Do not run the old local RBAC bootstrap against the same assignments afterwards. Wait about 5 to 10 minutes for Azure to propagate newly created roles.
 
 ### Step 5: Second workflow run (completes the build)
-Run a fresh workload workflow. If diagnostic settings exist in Azure but are not in workload state, provide their names as a JSON array in `existing_diagnostic_imports`, for example `["compute","keyvault","storage","storage_blob_read"]`. Only specify settings that actually exist. Terraform plans the imports alongside the other changes; review the plan before approval.
+Run a fresh workload workflow. If diagnostic settings exist in Azure but are not in workload state, select the matching diagnostic import checkboxes. Only select settings that actually exist. Terraform plans the imports alongside the other changes; review the plan before approval.
 
 Repeat plans reconcile managed resources. Imports must be selected when existing resources are not yet tracked, and require the selected resources to exist.
 
@@ -228,7 +228,7 @@ Review the plan and approve both protected jobs if required. Wait for Azure RBAC
 
 ### 6. Start a fresh deployment
 
-Dispatch a **new** run to create a fresh plan from the partial state; do not rerun only the old apply. If diagnostic settings already exist outside state, use **Actions > Terraform deploy > Run workflow** and enter a JSON array containing only the existing settings, such as `["compute","keyvault","storage","storage_blob_read"]`. Terraform includes those imports in the reviewed plan. Plan artifacts are scoped to a workflow attempt, so a failed-job-only rerun cannot reuse a plan from an earlier attempt.
+Dispatch a **new** run to create a fresh plan from the partial state; do not rerun only the old apply. If diagnostic settings already exist outside state, use **Actions > Terraform deploy > Run workflow** and select only the corresponding import checkboxes. Leave them unchecked when no imports are needed. Terraform includes selected imports in the reviewed plan. Plan artifacts are scoped to a workflow attempt, so a failed-job-only rerun cannot reuse a plan from an earlier attempt.
 
 If no diagnostic imports are needed, dispatch from CMD:
 
@@ -244,11 +244,11 @@ Approve the new `dev` apply if required. A successful run verifies outputs and u
 
 Plan and apply wait up to five minutes for a temporary lock. A cancelled or interrupted Terraform process can leave an Azure blob lease behind indefinitely; waiting or rerunning cannot safely remove it. Deleting an Azure resource lock does not release a Terraform state lease.
 
-Before recovery, confirm that **no Terraform process anywhere** is using the selected state. The workflows share a concurrency group, but it does not prevent local or external Terraform runs. Then use **Actions > Terraform state lock recovery > Run workflow**:
+Before recovery, confirm that **no Terraform process anywhere** is using the selected state. The workflows share a concurrency group, but it does not prevent local or external Terraform runs. Then use **Actions > Terraform deploy > Run workflow**:
 
-1. Select the affected environment and either `workload` or `permissions` state.
+1. Select `recover_lock`, the affected environment and either `workload` or `permissions` state.
 2. Enter the exact lock ID from the Terraform error and confirm no other writers.
 3. Approve the protected environment if required. The workflow initializes only the selected backend and uses `terraform force-unlock`; it does not apply infrastructure changes.
-4. Start a fresh plan, review it and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
+4. Start a fresh run with `deploy` selected, review the plan and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
 
 Never automatically force-unlock a state or use `-lock=false`: doing so while another process is active can corrupt the state.
