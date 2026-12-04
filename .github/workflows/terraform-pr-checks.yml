@@ -12,6 +12,7 @@ on:
       - modules/**
       - environments/**
       - scripts/**
+      - tests/**
       - .github/workflows/**
       - docs/**
       - README.md
@@ -59,6 +60,9 @@ jobs:
 
       - name: Test diagnostic discovery
         run: python3 tests/diagnostic-discovery.test.py
+
+      - name: Test role assignment discovery
+        run: python3 tests/role-discovery.test.py
 
       - name: Install TFLint
         uses: terraform-linters/setup-tflint@v4

@@ -11,11 +11,6 @@ on:
         options:
           - dev
           - prod
-      existing_role_assignment_ids:
-        description: 'JSON map of role names to full Azure IDs to import'
-        required: false
-        type: string
-        default: '{}'
 
 permissions:
   contents: read
@@ -36,7 +31,6 @@ env:
   TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
   TF_VAR_principal_id: ${{ vars.AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID }}
   TF_VAR_resource_group_name: ${{ format('rg-opella-{0}-{1}-001', inputs.environment, vars.AZURE_LOCATION) }}
-  TF_VAR_existing_role_assignment_ids: ${{ inputs.existing_role_assignment_ids || '{}' }}
 
 jobs:
   plan:
@@ -72,6 +66,36 @@ jobs:
             -backend-config="key=rbac-${{ inputs.environment }}.tfstate" \
             -backend-config="use_azuread_auth=true" \
             -backend-config="use_oidc=true"
+      - name: Discover existing workload role assignments
+        shell: bash
+        run: |
+          set -euo pipefail
+          scope="/subscriptions/${ARM_SUBSCRIPTION_ID}/resourceGroups/${TF_VAR_resource_group_name}"
+          assignments="$(az role assignment list \
+            --assignee-object-id "$TF_VAR_principal_id" \
+            --scope "$scope" \
+            --fill-principal-name false --fill-role-definition-name false \
+            --query '[].{id:id,scope:scope,principalId:principalId,roleDefinitionId:roleDefinitionId}' \
+            --only-show-errors --output json)"
+          imports="$(jq -ce --arg scope "$scope" --arg principal "$TF_VAR_principal_id" '
+            (if type != "array" or any(.[]; (.id | type) != "string" or (.scope | type) != "string" or
+              (.principalId | type) != "string" or (.roleDefinitionId | type) != "string")
+            then error("Invalid role assignment response") else . end) as $assignments |
+            reduce [
+              {key: "rbac_administrator", role: "f58310d9-a9f6-439a-9e8d-f62e7b41a168"},
+              {key: "locks_contributor", role: "28bf596f-4eb7-45ce-b5bc-6cf482fec137"}
+            ][] as $target ({};
+              [$assignments[] | select(
+                (.scope | ascii_downcase) == ($scope | ascii_downcase) and
+                (.principalId | ascii_downcase) == ($principal | ascii_downcase) and
+                (.roleDefinitionId | split("/") | last | ascii_downcase) == $target.role
+              )] as $matches |
+              if ($matches | length) > 1 then error("Multiple matching assignments for " + $target.key)
+              elif ($matches | length) == 1 then . + {($target.key): $matches[0].id}
+              else . end)
+          ' <<<"$assignments")"
+          echo "Existing role assignments selected for Terraform import: $(jq -c 'keys' <<<"$imports")"
+          printf 'TF_VAR_existing_role_assignment_ids=%s\n' "$imports" >> "$GITHUB_ENV"
       - name: Plan permissions
         working-directory: rbac-pipeline
         run: |

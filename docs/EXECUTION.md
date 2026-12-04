@@ -77,7 +77,7 @@ Start the **Terraform workload permissions** workflow for `dev` and review and a
 - **Role Based Access Control Administrator**, restricted by a condition to two roles: Virtual Machine Administrator Login and Storage Blob Data Reader.
 - **Locks Contributor**.
 
-For the first run, if the roles already exist, enter their full Azure IDs in `existing_role_assignment_ids` as a JSON map with keys `rbac_administrator` and `locks_contributor`. Import both into the new state before Terraform manages them. Do not run the old local RBAC bootstrap against the same assignments afterwards. Wait about 5 to 10 minutes for Azure to propagate newly created roles.
+The workflow discovers matching assignments on the resource group and includes imports when needed. Review the plan and ensure another Terraform state is not managing those assignments. Discovery fails if a role has multiple matching assignments. Do not run the old local RBAC bootstrap against the same assignments afterwards. Wait about 5 to 10 minutes for Azure to propagate newly created roles.
 
 ### Step 5: Second workflow run (completes the build)
 Run a fresh workload workflow. It discovers the configured diagnostic settings already present in Azure, and Terraform plans imports for those not yet tracked. Review the imports and other changes before approval; do not import a setting managed by another Terraform state.
@@ -219,13 +219,7 @@ Start the Terraform permissions workflow:
 gh workflow run terraform-rbac.yml --ref main -f environment=dev
 ```
 
-If the assignments already exist but are not tracked in the new permissions state, instead use **Actions > Terraform workload permissions > Run workflow** and supply the full existing assignment IDs in `existing_role_assignment_ids`, for example `{"rbac_administrator":"/subscriptions/.../roleAssignments/...","locks_contributor":"/subscriptions/.../roleAssignments/..."}`. Obtain the actual IDs with:
-
-```cmd
-az role assignment list --assignee-object-id "%PRINCIPAL_ID%" --resource-group "%DEV_RG%" --output table
-```
-
-Review the plan and approve both protected jobs if required. Wait for Azure RBAC propagation, typically 5–10 minutes. Do not run the legacy local bootstrap for these assignments after importing them into the new state.
+The workflow discovers existing assignments automatically. Review the imports and any role changes, ensuring no other state manages those assignments. Approve both protected jobs if required. Wait for Azure RBAC propagation, typically 5–10 minutes. Do not run the legacy local bootstrap for these assignments after importing them into the new state.
 
 ### 6. Start a fresh deployment
 
@@ -253,3 +247,28 @@ Before recovery, confirm that **no Terraform process anywhere** is using the sel
 4. Start a fresh run with `deploy` selected, review the plan and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
 
 Never automatically force-unlock a state or use `-lock=false`: doing so while another process is active can corrupt the state.
+
+## 10. Fresh rebuild after deleting workload and backend
+
+Before deletion, back up the Terraform state and any data you need to a secure location outside the repository. State can contain secrets. Keep the Entra deployment identity and GitHub variables and secrets. Resource locks, Recovery Services backups and soft-deleted Key Vaults may prevent complete deletion or name reuse.
+
+If you want to recover a deleted backend account, try Azure Portal **Storage accounts > Restore** before creating another account with the same name. Recovery is best-effort and requires recreating its resource group first; see [Microsoft's recovery guide](https://learn.microsoft.com/en-us/azure/storage/common/storage-account-recover).
+
+For an intentional fresh rebuild, after confirming all workload and backend resources are deleted, run from PowerShell:
+
+```powershell
+cd "C:\Users\chakr\OneDrive\Desktop\Assignment\opella-assignment\terraform-azure-platform"
+az login
+if ($LASTEXITCODE -ne 0) { throw "Azure login failed" }
+az account set --subscription 47ec0b7d-108b-4f6e-bf10-2f3334ccf901
+if ($LASTEXITCODE -ne 0) { throw "Could not select the subscription" }
+
+$principal = gh variable get AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID -R CKA-CKS-AI/terraform-azure-platform
+if ($LASTEXITCODE -ne 0 -or -not $principal) { throw "Terraform principal ID not found" }
+& "C:\Program Files\Git\bin\bash.exe" (Resolve-Path ".\scripts\bootstrap-state-backend.sh").Path --terraform-principal-id $principal
+if ($LASTEXITCODE -ne 0) { throw "Backend bootstrap failed" }
+```
+
+The script creates an **empty** backend and grants backend blob access. It does not restore state. If any workload resources survived, restore the state backup or reconcile and import them before approving a deployment.
+
+Run **Terraform deploy** on `main` with `deploy` and `dev`; leave the recovery fields unchanged. Review the plan before approving. If it fails on role assignments after creating the dev resource group, an administrator must ensure the identity has authority to manage those assignments. Run **Terraform workload permissions** for `dev`, review and approve its plan, wait for role propagation, then start a fresh deploy.
