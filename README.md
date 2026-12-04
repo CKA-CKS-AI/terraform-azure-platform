@@ -2,7 +2,7 @@
 
 I built this Terraform project for an Azure infrastructure assignment. I deployed the dev workload environment; the Terraform configuration also includes a separate prod environment. The workload combines a private Linux VM, private access to Blob Storage and Key Vault, Entra ID access, monitoring, and VM backup.
 
-The `infrastructure/` root composes the workload modules into one resource group and virtual network. A separate `foundation/` root provides the remote state backend and GitHub deployment identity. GitHub Actions uses OIDC to authenticate to Azure, creates a plan, then applies that saved plan through a protected GitHub Environment.
+The `infrastructure/` root composes the workload modules into one resource group and virtual network. A separate `foundation/` root provides the remote state backend and GitHub deployment identity. GitHub Actions uses OIDC to authenticate to Azure, creates a plan, then applies that saved plan through a protected GitHub Environment. The separate permissions workflow runs the Terraform RBAC module with its own remote state; existing role assignments and diagnostics can be adopted through reviewed import blocks. See `docs/EXECUTION.md` for prerequisites and recovery order.
 
 ## Deployed architecture
 
