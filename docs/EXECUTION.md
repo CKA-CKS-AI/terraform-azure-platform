@@ -269,6 +269,16 @@ if ($LASTEXITCODE -ne 0 -or -not $principal) { throw "Terraform principal ID not
 if ($LASTEXITCODE -ne 0) { throw "Backend bootstrap failed" }
 ```
 
+Alternatively, after signing in with `az login`, run this from the repository root in **Git Bash**. Do not paste the PowerShell commands above into Git Bash:
+
+```bash
+if principal="$(gh variable get AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID -R CKA-CKS-AI/terraform-azure-platform)" && [ -n "$principal" ]; then
+  bash scripts/bootstrap-state-backend.sh --terraform-principal-id "$principal"
+else
+  echo "Could not read the Terraform principal ID from GitHub." >&2
+fi
+```
+
 The script creates an **empty** backend and grants backend blob access. It does not restore state. If any workload resources survived, restore the state backup or reconcile and import them before approving a deployment.
 
 ### Pipeline order and parameters
