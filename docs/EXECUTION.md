@@ -239,3 +239,16 @@ gh run watch REPLACE_NEW_RUN_ID --exit-status
 ```
 
 Approve the new `dev` apply if required. A successful run verifies outputs and uploads the `deployment-outputs-dev` artifact. The firewall, init, validation and verification scripts run inside the workflow; diagnostic imports are Terraform configuration. The destroy and backend removal scripts are for teardown, not rebuilding.
+
+## 9. Recover a stale Terraform state lock
+
+Plan and apply wait up to five minutes for a temporary lock. A cancelled or interrupted Terraform process can leave an Azure blob lease behind indefinitely; waiting or rerunning cannot safely remove it. Deleting an Azure resource lock does not release a Terraform state lease.
+
+Before recovery, confirm that **no Terraform process anywhere** is using the selected state. The workflows share a concurrency group, but it does not prevent local or external Terraform runs. Then use **Actions > Terraform state lock recovery > Run workflow**:
+
+1. Select the affected environment and either `workload` or `permissions` state.
+2. Enter the exact lock ID from the Terraform error and confirm no other writers.
+3. Approve the protected environment if required. The workflow initializes only the selected backend and uses `terraform force-unlock`; it does not apply infrastructure changes.
+4. Start a fresh plan, review it and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
+
+Never automatically force-unlock a state or use `-lock=false`: doing so while another process is active can corrupt the state.

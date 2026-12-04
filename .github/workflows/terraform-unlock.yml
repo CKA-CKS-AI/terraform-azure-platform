@@ -1,0 +1,114 @@
+name: Terraform state lock recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment containing the locked state
+        type: choice
+        required: true
+        options:
+          - dev
+          - prod
+      state:
+        description: State to unlock
+        type: choice
+        required: true
+        options:
+          - workload
+          - permissions
+      lock_id:
+        description: Exact lock ID reported by Terraform
+        type: string
+        required: true
+      confirmed_no_other_writers:
+        description: I confirmed no Terraform process is using this state
+        type: boolean
+        required: true
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-main
+  cancel-in-progress: false
+
+jobs:
+  unlock:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Recover state lock
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    env:
+      ARM_USE_OIDC: true
+      ARM_USE_AZUREAD: true
+      ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+      AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+      AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
+      AZURE_BACKEND_NETWORK_MODE: ${{ vars.AZURE_BACKEND_NETWORK_MODE }}
+      LOCK_ID: ${{ inputs.lock_id }}
+      STATE_KIND: ${{ inputs.state }}
+      ENVIRONMENT: ${{ inputs.environment }}
+      CONFIRMED: ${{ inputs.confirmed_no_other_writers }}
+    steps:
+      - name: Validate recovery request
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CONFIRMED" != "true" ]]; then
+            echo "::error::Confirm that no other Terraform process is using this state."
+            exit 1
+          fi
+          if [[ ! "$LOCK_ID" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+            echo "::error::Enter the exact lock ID reported by Terraform."
+            exit 1
+          fi
+          if [[ "$ENVIRONMENT" != "dev" && "$ENVIRONMENT" != "prod" ]]; then
+            echo "::error::Unsupported environment."
+            exit 1
+          fi
+          if [[ "$STATE_KIND" != "workload" && "$STATE_KIND" != "permissions" ]]; then
+            echo "::error::Unsupported state."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Open backend access
+        id: backend_access
+        run: bash scripts/open-backend-network.sh
+      - name: Initialize selected state and release lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$STATE_KIND" == "workload" ]]; then
+            root=infrastructure
+            key="${ENVIRONMENT}.tfstate"
+          else
+            root=rbac-pipeline
+            key="rbac-${ENVIRONMENT}.tfstate"
+          fi
+          cd "$root"
+          bash ../scripts/terraform-init-with-retry.sh \
+            -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
+            -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
+            -backend-config="container_name=$AZURE_BACKEND_CONTAINER" \
+            -backend-config="key=$key" \
+            -backend-config="use_azuread_auth=true" \
+            -backend-config="use_oidc=true"
+          terraform force-unlock -force "$LOCK_ID"
+      - name: Restore backend network
+        if: ${{ always() && steps.backend_access.outcome != 'skipped' && steps.backend_access.outcome != '' }}
+        run: bash scripts/close-backend-network.sh

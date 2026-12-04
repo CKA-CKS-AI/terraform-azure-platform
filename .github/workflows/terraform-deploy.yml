@@ -128,7 +128,7 @@ jobs:
 
       - name: Create plan
         working-directory: infrastructure
-        run: terraform plan -input=false -var-file=../environments/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}/terraform.tfvars -out=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
+        run: terraform plan -input=false -lock-timeout=5m -var-file=../environments/${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}/terraform.tfvars -out=${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
 
       - name: Render readable plan
         working-directory: infrastructure
@@ -207,7 +207,7 @@ jobs:
 
       - name: Apply reviewed plan
         working-directory: infrastructure
-        run: terraform apply -input=false ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
+        run: terraform apply -input=false -lock-timeout=5m ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}.tfplan
 
       - name: Verify deployment outputs
         run: pwsh scripts/verify-deployment.ps1 -Environment ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}

@@ -76,7 +76,7 @@ jobs:
         working-directory: rbac-pipeline
         run: |
           terraform validate
-          terraform plan -input=false -out=rbac.tfplan
+          terraform plan -input=false -lock-timeout=5m -out=rbac.tfplan
           terraform show -no-color rbac.tfplan > rbac.tfplan.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -130,7 +130,7 @@ jobs:
           path: rbac-pipeline
       - name: Apply reviewed permissions plan
         working-directory: rbac-pipeline
-        run: terraform apply -input=false rbac.tfplan
+        run: terraform apply -input=false -lock-timeout=5m rbac.tfplan
       - name: Restore backend network
         if: always()
         run: bash scripts/close-backend-network.sh
