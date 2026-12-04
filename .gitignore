@@ -11,6 +11,7 @@ crash.log
 /backend.hcl
 .terraform.lock.hcl
 !foundation/.terraform.lock.hcl
+!rbac-pipeline/.terraform.lock.hcl
 
 # Local VM bootstrap credentials and private keys.
 *.pem

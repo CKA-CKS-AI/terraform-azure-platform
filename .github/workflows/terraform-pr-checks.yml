@@ -7,6 +7,8 @@ on:
     paths:
       - infrastructure/**
       - foundation/**
+      - rbac-pipeline/**
+      - rbac-bootstrap/**
       - modules/**
       - environments/**
       - scripts/**
@@ -47,13 +49,21 @@ jobs:
         working-directory: foundation
         run: terraform init -backend=false -input=false && terraform validate
 
+      - name: Validate permissions Terraform configuration
+        working-directory: rbac-pipeline
+        run: terraform init -backend=false -input=false && terraform validate
+
+      - name: Test diagnostic import configuration
+        working-directory: infrastructure
+        run: terraform test
+
       - name: Install TFLint
         uses: terraform-linters/setup-tflint@v4
 
       - name: Run TFLint
         run: |
           tflint --init
-          for directory in foundation infrastructure modules/*; do
+          for directory in foundation infrastructure rbac-pipeline modules/*; do
             tflint --chdir="$directory"
           done
 

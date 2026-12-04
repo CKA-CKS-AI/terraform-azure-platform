@@ -16,6 +16,12 @@ require_env RUNNER_TEMP
 require_env GITHUB_RUN_ID
 require_env GITHUB_RUN_ATTEMPT
 
+NETWORK_MODE="${AZURE_BACKEND_NETWORK_MODE:-restricted}"
+if [[ "$NETWORK_MODE" != "restricted" && "$NETWORK_MODE" != "demo-open" ]]; then
+  echo "AZURE_BACKEND_NETWORK_MODE must be restricted or demo-open." >&2
+  exit 2
+fi
+
 if ! command -v az >/dev/null 2>&1 || ! az account show >/dev/null 2>&1; then
   echo "Azure CLI must be installed and authenticated before opening backend access." >&2
   exit 1
@@ -78,7 +84,7 @@ else:
     print("false")
 ' "$RUNNER_IP" <<<"$IP_RULES")
 RULE_ADDED=false
-if [[ "$RULE_ALREADY_ALLOWS_RUNNER" != "true" ]]; then
+if [[ "$NETWORK_MODE" == "restricted" && "$RULE_ALREADY_ALLOWS_RUNNER" != "true" ]]; then
   RULE_ADDED=true
 fi
 
@@ -91,7 +97,17 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
   "$RUNNER_IP" \
   "$RULE_ADDED" > "$STATE_FILE"
 
-if [[ "$DEFAULT_ACTION" != "Deny" ]]; then
+if [[ "$NETWORK_MODE" == "demo-open" ]]; then
+  echo "WARNING: Demo mode temporarily permits network access from all public IPs." >&2
+  if [[ "$DEFAULT_ACTION" != "Allow" ]]; then
+    az storage account update \
+      --name "$AZURE_BACKEND_STORAGE" \
+      --resource-group "$AZURE_BACKEND_RG" \
+      --default-action Allow \
+      --only-show-errors \
+      --output none
+  fi
+elif [[ "$NETWORK_MODE" == "restricted" && "$DEFAULT_ACTION" != "Deny" ]]; then
   az storage account update \
     --name "$AZURE_BACKEND_STORAGE" \
     --resource-group "$AZURE_BACKEND_RG" \

@@ -1,0 +1,241 @@
+# Execution Guide: Rebuild Order and Why Each Script Exists
+
+This guide answers two questions:
+
+1. If someone deleted resources in the portal, what do I run, and in what order?
+2. Why does each script exist, and what problem does it solve?
+
+## 1. Mental model: four layers, each depends on the one above
+
+```text
+Layer 1  State backend      Storage account that holds Terraform state
+            |
+Layer 2  Identity + trust   Entra app / service principal, GitHub OIDC federation
+            |
+Layer 3  Permissions        RBAC the pipeline needs inside the dev resource group
+            |
+Layer 4  Workload           Resource group, network, Bastion, VM, storage, Key Vault,
+                            monitoring, recovery vault (GitHub Actions: plan -> approve -> apply)
+```
+
+Each layer is created by a different tool because each one has a different bootstrap problem:
+
+| Layer | Created by | Why not the pipeline? |
+|---|---|---|
+| 1. State backend | `scripts/bootstrap-state-backend.sh` | Terraform needs somewhere to store state before it can manage anything, including the place it stores state. |
+| 2. Identity and trust | `foundation/` Terraform, or created manually once | The pipeline cannot log in until a trusted identity exists. |
+| 3. Permissions | GitHub Actions `terraform-rbac.yml` runs `rbac-pipeline/`, which uses the `rbac-bootstrap/` Terraform module. | The identity needs role-assignment privileges granted independently before this pipeline can manage permissions. |
+| 4. Workload | GitHub Actions workflow `terraform-deploy.yml` | Reviewed, repeatable, approved, audited. Nobody deploys by hand. |
+
+## 2. What to run if resources were deleted in the portal
+
+Find the highest deleted layer, then run from there downwards.
+
+| What was deleted | What to run, in order |
+|---|---|
+| Some workload resources (VM, Bastion, diagnostics, and so on) | Run the workflow only. Terraform refreshes state, sees them missing and recreates them. |
+| The dev resource group (everything in it) | Sections 3 and 4 below. |
+| The state storage account or `stateresourcegroup` | Recover state if possible, recreate the backend if needed, run the backend-only permission step, then the workflow. See the warning about lost state. |
+| The service principal, or its roles | Restore identity and bootstrap permissions, then run the Terraform permissions workflow and workload workflow. |
+| Everything | Run steps 1 to 5 in section 3, in order. |
+
+## 3. Full rebuild, in order
+
+Prerequisites: Azure CLI signed in as an Owner (`az login`), Terraform 1.11.x, and `gh` signed in to GitHub.
+
+### Step 0: Clear blockers from the manual deletion
+- **Locks:** the resource group has a `CanNotDelete` lock (`infrastructure/main.tf`), and so do the Recovery Services Vault and the state storage account. Locks block deletion, so a half-deleted environment still has them. Remove the leftover locks before deleting or recreating.
+- **Key Vault:** it has `purge_protection_enabled = true` and a 90-day retention (`modules/keyvault/main.tf`). After deletion, the name stays reserved. Plan recovery and state reconciliation, or choose a new globally available suffix in `environments/dev/terraform.tfvars` (`storage_account_suffix`, for example `dev003`). The suffix also changes the workload storage account name.
+- **Recovery vault:** if it held backup items, delete or stop protection on those first.
+
+### Step 1: State backend (only if the state account is gone)
+```bash
+az login
+bash scripts/bootstrap-state-backend.sh --terraform-principal-id <service-principal-object-id>
+```
+- Creates the resource group and storage account with TLS 1.2, no public blob access and no shared-key access.
+- Turns on blob versioning and soft delete (30 days), so a bad write can be recovered.
+- Opens the firewall to your IP only, grants you and the pipeline identity Storage Blob Data Contributor, creates the state container, and adds a delete lock.
+- Safe to re-run. It checks what exists first.
+
+Warning: if the state account was deleted, its state is unavailable. Recover the deleted account or restore state from a backup if possible; blob soft delete alone does not recreate a deleted storage account. A newly created empty backend does not restore state. Reconcile or import any surviving Azure resources before applying.
+
+### Step 2: Identity, trust and backend permissions
+- If the app or service principal is gone, restore the identity and trust using `foundation/` or your existing manual identity setup. Check the foundation state and configuration first: it also manages a backend and GitHub settings, so do not blindly apply it against a different existing backend.
+- Add federated credentials with the **immutable** subject format, for the branch `main` and the environments `dev` and `prod`:
+  `repo:<owner>@<owner-id>/<repo>@<repo-id>:ref:refs/heads/main`
+- Make sure the GitHub repository variables point at the current client ID (`AZURE_CLIENT_ID`) and backend (`AZURE_BACKEND_RG`, `AZURE_BACKEND_STORAGE`, `AZURE_BACKEND_CONTAINER`).
+- An administrator must grant the deployment principal access to the state backend and sufficient permission to manage the target role assignments. The permissions pipeline cannot grant itself those initial rights. Set `AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID` to the principal object ID and wait for Azure RBAC propagation.
+
+### Step 3: First workflow run (creates the resource group)
+Run the workflow for `dev`. It creates the resource group, network, Bastion, storage, Key Vault and the other resources.
+
+**It may fail with 403 on role assignments or locks.** The pipeline's resource-group-scoped roles were deleted with the group. Confirm the group was actually created; a failure earlier in the workflow may have a different cause and must be fixed first. See section 6.
+
+### Step 4: Permissions (needs the resource group to exist now)
+Start the **Terraform workload permissions** workflow for `dev` and review and approve its Terraform plan. The workflow uses a separate `rbac-dev.tfstate` key and manages two roles on the dev resource group:
+- **Role Based Access Control Administrator**, restricted by a condition to two roles: Virtual Machine Administrator Login and Storage Blob Data Reader.
+- **Locks Contributor**.
+
+For the first run, if the roles already exist, enter their full Azure IDs in `existing_role_assignment_ids` as a JSON map with keys `rbac_administrator` and `locks_contributor`. Import both into the new state before Terraform manages them. Do not run the old local RBAC bootstrap against the same assignments afterwards. Wait about 5 to 10 minutes for Azure to propagate newly created roles.
+
+### Step 5: Second workflow run (completes the build)
+Run a fresh workload workflow. If diagnostic settings exist in Azure but are not in workload state, provide their names as a JSON array in `existing_diagnostic_imports`, for example `["compute","keyvault","storage","storage_blob_read"]`. Only specify settings that actually exist. Terraform plans the imports alongside the other changes; review the plan before approval.
+
+Repeat plans reconcile managed resources. Imports must be selected when existing resources are not yet tracked, and require the selected resources to exist.
+
+## 4. What the workflow does, step by step
+
+```text
+plan job
+  1. Azure login with OIDC (no stored secret)
+  2. open-backend-network.sh         temporarily allows this runner's IP on the state firewall
+  3. terraform-init-with-retry.sh    init, retrying while access propagates
+  4. terraform validate
+  5. validate-contract.ps1           checks the environment files before planning
+  6. terraform plan, including explicitly selected import blocks -> uploaded as an artifact
+  8. close-backend-network.sh        always runs; restores the firewall
+
+apply job (waits for GitHub Environment approval)
+  9. login, open firewall, init (same as above)
+ 10. terraform apply of the exact reviewed plan file
+ 11. verify-deployment.ps1           asserts expected outputs exist
+ 12. close-backend-network.sh        always runs
+```
+
+## 5. Why each script exists (talking points)
+
+| Script | Problem | Use case |
+|---|---|---|
+| `bootstrap-state-backend.sh` | Chicken-and-egg: state storage cannot be created by the Terraform that needs it. | First setup, or recovery after the state account is lost. Idempotent. |
+| `open-backend-network.sh` / `close-backend-network.sh` | The state account is firewalled (default Deny), but GitHub-hosted runners have changing IPs. | Opens the firewall for one runner IP for the job, then restores the previous settings even if the job fails. Records the prior state so it never widens exposure permanently. |
+| `terraform-init-with-retry.sh` | Right after the firewall or a role change, Azure returns 403 for a short time. | Retries init only on authorization errors, and fails fast on anything else. |
+| `validate-contract.ps1` / `verify-deployment.ps1` | Catch missing environment files before planning, and wrong outputs after applying. | Guard rails at both ends of the pipeline. |
+| `destroy-environment.sh` | Teardown must remove the workload without touching the state. | Shows a destroy plan and requires typing `destroy-<env>`. Preserves the backend. |
+| `remove-state-backend.sh` | Full cleanup of the backend after the workload is gone. | Checks ownership tags and refuses to delete a resource group holding other resources. |
+
+## 6. Known limitations (be upfront about these)
+
+- **Two-pass rebuild:** the workload resource group must exist before the permissions workflow can manage its scoped roles. A separately authorized administrator must bootstrap its role-assignment permissions before that workflow can grant them.
+- **Firewall toggle:** opening the state firewall to a runner IP for a job is a compromise. The target design is a self-hosted runner in a VNet with a Blob private endpoint, which removes the toggle.
+- **Contributor at subscription scope** is broader than ideal. It is the first thing to narrow for production.
+- **State ownership:** permissions use a separate remote state key. Import existing assignments from the legacy local bootstrap and stop using the legacy state for them; never manage the same assignment from both states.
+- **Demo identity and network:** reusing the workload identity for the privileged permissions workflow means workload jobs inherit its role-assignment privileges. `AZURE_BACKEND_NETWORK_MODE=demo-open` temporarily permits all public IPs to reach the state account, still subject to Azure authentication. This is not a production security design; runner failure can prevent cleanup.
+- **Key Vault purge protection** protects the data, but it blocks reusing the name for 90 days. This is intentional.
+
+## 7. Short answers for a recruiter
+
+- **Why so many scripts?** Because a platform has bootstrap problems a pipeline cannot solve on its own: where state lives, who can grant permissions, and how a locked-down state store stays reachable. Each script removes one manual, error-prone step and is safe to run again.
+- **Why not deploy everything from the portal?** Portal changes are not reviewable, not repeatable and drift from code. Here, every change goes through a plan, a diff and an approval.
+- **Why OIDC?** No long-lived secret exists to leak. The token is issued per run and tied to this repository and branch.
+- **Why is privileged identity bootstrap separate?** A pipeline cannot safely grant itself its initial privileges. A separate privileged identity and protected approval are the production target.
+- **What happens if someone deletes resources in the portal?** Terraform detects the drift on the next plan and recreates them. The cases that need extra care are locks, Key Vault purge protection and lost state, and this guide lists them.
+
+## 8. Copyable Windows CMD order after deleting the resource groups
+
+These commands are for **Command Prompt (cmd.exe)**, not PowerShell or a `.bat` file. Run them from the repository root, one block at a time; stop and fix any error before continuing. They rebuild **dev** through GitHub Actions, not by running Terraform apply locally.
+
+Prerequisites: Azure CLI, GitHub CLI, Terraform 1.11.4 and Git for Windows (Git Bash), an Azure user with permission to create the backend and assign roles, and access to approve the GitHub `dev` environment. The existing GitHub OIDC identity must still exist and have permission to create the dev resource group and manage the backend firewall. Deleting resource groups normally does not delete the Entra app, but it does delete roles scoped to those groups.
+
+### 1. Sign in and identify the existing settings
+
+```cmd
+cd /d "C:\Users\chakr\OneDrive\Desktop\Assignment\opella-assignment\terraform-azure-platform"
+az login
+gh auth login
+gh repo view
+gh variable list
+```
+
+From the GitHub repository variables, copy `AZURE_SUBSCRIPTION_ID`, `AZURE_CLIENT_ID`, `AZURE_LOCATION`, `AZURE_BACKEND_RG`, `AZURE_BACKEND_STORAGE` and `AZURE_BACKEND_CONTAINER` into the commands below. Replace each `REPLACE_...` value; do not type angle brackets.
+
+```cmd
+set "SUBSCRIPTION_ID=REPLACE_SUBSCRIPTION_ID"
+set "CLIENT_ID=REPLACE_AZURE_CLIENT_ID"
+set "LOCATION=REPLACE_AZURE_LOCATION"
+set "BACKEND_RG=REPLACE_AZURE_BACKEND_RG"
+set "BACKEND_STORAGE=REPLACE_AZURE_BACKEND_STORAGE"
+set "BACKEND_CONTAINER=REPLACE_AZURE_BACKEND_CONTAINER"
+set "DEV_RG=rg-opella-dev-%LOCATION%-001"
+az account set --subscription "%SUBSCRIPTION_ID%"
+az ad sp show --id "%CLIENT_ID%" --query id --output tsv
+```
+
+Copy the last command's output (the **service principal object ID**, not the application/client ID):
+
+```cmd
+set "PRINCIPAL_ID=REPLACE_SERVICE_PRINCIPAL_OBJECT_ID"
+az group show --name "%BACKEND_RG%" --output table
+az group show --name "%DEV_RG%" --output table
+```
+
+If the identity lookup fails, stop and restore the identity and its GitHub OIDC trust first; the backend script does not create them. Check that the GitHub variables, repository secret `AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY`, and `dev` environment approval are configured.
+
+### 2. Recover state, then bootstrap the backend if it is missing
+
+If the backend storage account was deleted, first recover the account/state or restore a state backup if possible. If no state can be recovered, an empty backend is appropriate only after checking for surviving resources and planning their import/reconciliation. Also check for remaining locks and soft-deleted Key Vaults as described in step 0. If choosing a new Key Vault suffix, update `environments/dev/terraform.tfvars` and make that change available on `main` before dispatching the workflow.
+
+If the backend is already present and accessible, **skip this script**. Otherwise, run:
+
+```cmd
+"C:\Program Files\Git\bin\bash.exe" scripts/bootstrap-state-backend.sh --subscription-id "%SUBSCRIPTION_ID%" --location "%LOCATION%" --resource-group "%BACKEND_RG%" --storage-account "%BACKEND_STORAGE%" --container "%BACKEND_CONTAINER%" --terraform-principal-id "%PRINCIPAL_ID%"
+```
+
+Use your Git Bash path if installed elsewhere. This creates or reconciles the backend and grants blob access; it does **not** recreate a lost state file. Keep the GitHub backend variables consistent with the account and container used here.
+
+### 3. Prepare the pipeline identity and backend
+
+An Azure administrator must ensure the app has Storage Blob Data Contributor on the backend, permission to create the dev resource group, and sufficient authority to manage the required role assignments. Set the repository variable `AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID` to `%PRINCIPAL_ID%`.
+
+For the approved GitHub-hosted demo tradeoff, set repository variable `AZURE_BACKEND_NETWORK_MODE` to `demo-open`. This temporarily allows all public IPs at the backend firewall during the job; Azure authentication still applies. The workflow attempts to restore the prior settings, but an interrupted runner may leave them open. Do not use this mode for production. Omit the variable for restricted IP mode, which may not work for runners in the storage account's Azure region.
+
+### 4. Start the first deployment
+
+```cmd
+gh workflow run terraform-deploy.yml --ref main -f environment=dev
+gh run list --workflow terraform-deploy.yml --branch main --limit 5
+```
+
+Copy the new run ID from the list, then watch it:
+
+```cmd
+gh run watch REPLACE_RUN_ID --exit-status
+```
+
+Review the plan and approve the `dev` environment in GitHub if approval is required. If the run fails, inspect its logs. A missing resource-group-scoped role can cause a 403; only proceed once the dev resource group exists:
+
+```cmd
+az group show --name "%DEV_RG%" --output table
+```
+
+If the group was not created, fix the earlier failure first. In particular, the pipeline identity needs permission at subscription scope to create the group; the permissions workflow cannot provide that permission.
+
+### 5. Restore the dev resource-group permissions
+
+Start the Terraform permissions workflow:
+
+```cmd
+gh workflow run terraform-rbac.yml --ref main -f environment=dev
+```
+
+If the assignments already exist but are not tracked in the new permissions state, instead use **Actions > Terraform workload permissions > Run workflow** and supply the full existing assignment IDs in `existing_role_assignment_ids`, for example `{"rbac_administrator":"/subscriptions/.../roleAssignments/...","locks_contributor":"/subscriptions/.../roleAssignments/..."}`. Obtain the actual IDs with:
+
+```cmd
+az role assignment list --assignee-object-id "%PRINCIPAL_ID%" --resource-group "%DEV_RG%" --output table
+```
+
+Review the plan and approve both protected jobs if required. Wait for Azure RBAC propagation, typically 5–10 minutes. Do not run the legacy local bootstrap for these assignments after importing them into the new state.
+
+### 6. Start a fresh deployment
+
+Dispatch a **new** run to create a fresh plan from the partial state; do not rerun only the old apply. If diagnostic settings already exist outside state, use **Actions > Terraform deploy > Run workflow** and enter a JSON array containing only the existing settings, such as `["compute","keyvault","storage","storage_blob_read"]`. Terraform includes those imports in the reviewed plan. Plan artifacts are scoped to a workflow attempt, so a failed-job-only rerun cannot reuse a plan from an earlier attempt.
+
+If no diagnostic imports are needed, dispatch from CMD:
+
+```cmd
+gh workflow run terraform-deploy.yml --ref main -f environment=dev
+gh run list --workflow terraform-deploy.yml --branch main --limit 5
+gh run watch REPLACE_NEW_RUN_ID --exit-status
+```
+
+Approve the new `dev` apply if required. A successful run verifies outputs and uploads the `deployment-outputs-dev` artifact. The firewall, init, validation and verification scripts run inside the workflow; diagnostic imports are Terraform configuration. The destroy and backend removal scripts are for teardown, not rebuilding.

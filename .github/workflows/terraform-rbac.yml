@@ -1,0 +1,136 @@
+name: Terraform workload permissions
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Workload environment
+        required: true
+        type: choice
+        default: dev
+        options:
+          - dev
+          - prod
+      existing_role_assignment_ids:
+        description: 'JSON map of role names to full Azure IDs to import'
+        required: false
+        type: string
+        default: '{}'
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-main
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: true
+  TF_INPUT: false
+  ARM_USE_OIDC: true
+  ARM_USE_AZUREAD: true
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_principal_id: ${{ vars.AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID }}
+  TF_VAR_resource_group_name: ${{ format('rg-opella-{0}-{1}-001', inputs.environment, vars.AZURE_LOCATION) }}
+  TF_VAR_existing_role_assignment_ids: ${{ inputs.existing_role_assignment_ids || '{}' }}
+
+jobs:
+  plan:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Plan permissions
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Open backend access
+        env:
+          AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+          AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+          AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
+          AZURE_BACKEND_NETWORK_MODE: ${{ vars.AZURE_BACKEND_NETWORK_MODE }}
+        run: bash scripts/open-backend-network.sh
+      - name: Initialize permissions state
+        working-directory: rbac-pipeline
+        run: |
+          bash ../scripts/terraform-init-with-retry.sh \
+            -backend-config="resource_group_name=${{ vars.AZURE_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ vars.AZURE_BACKEND_STORAGE }}" \
+            -backend-config="container_name=${{ vars.AZURE_BACKEND_CONTAINER }}" \
+            -backend-config="key=rbac-${{ inputs.environment }}.tfstate" \
+            -backend-config="use_azuread_auth=true" \
+            -backend-config="use_oidc=true"
+      - name: Plan permissions
+        working-directory: rbac-pipeline
+        run: |
+          terraform validate
+          terraform plan -input=false -out=rbac.tfplan
+          terraform show -no-color rbac.tfplan > rbac.tfplan.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rbac-plan-${{ inputs.environment }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            rbac-pipeline/rbac.tfplan
+            rbac-pipeline/rbac.tfplan.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Restore backend network
+        if: always()
+        run: bash scripts/close-backend-network.sh
+
+  apply:
+    needs: plan
+    if: ${{ github.ref == 'refs/heads/main' }}
+    name: Apply permissions
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Open backend access
+        env:
+          AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+          AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+          AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
+          AZURE_BACKEND_NETWORK_MODE: ${{ vars.AZURE_BACKEND_NETWORK_MODE }}
+        run: bash scripts/open-backend-network.sh
+      - name: Initialize permissions state
+        working-directory: rbac-pipeline
+        run: |
+          bash ../scripts/terraform-init-with-retry.sh \
+            -backend-config="resource_group_name=${{ vars.AZURE_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ vars.AZURE_BACKEND_STORAGE }}" \
+            -backend-config="container_name=${{ vars.AZURE_BACKEND_CONTAINER }}" \
+            -backend-config="key=rbac-${{ inputs.environment }}.tfstate" \
+            -backend-config="use_azuread_auth=true" \
+            -backend-config="use_oidc=true"
+      - uses: actions/download-artifact@v4
+        with:
+          name: rbac-plan-${{ inputs.environment }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: rbac-pipeline
+      - name: Apply reviewed permissions plan
+        working-directory: rbac-pipeline
+        run: terraform apply -input=false rbac.tfplan
+      - name: Restore backend network
+        if: always()
+        run: bash scripts/close-backend-network.sh
