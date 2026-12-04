@@ -102,13 +102,13 @@ jobs:
             fi
           done
           if [[ "$missing" == "true" ]]; then
-            echo "An Azure administrator must grant the missing roles before bootstrap; see README.md, Backend RBAC setup." >&2
+            echo "Grant the required subscription roles before running backend bootstrap." >&2
             exit 1
           fi
           if [[ "$condition_version" != "2.0" ]] ||
             ! grep -Fqi "ba92f5b4-2d11-453d-a403-e96b0029c9fe" <<<"$condition" ||
             ! grep -Fqi "$AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID" <<<"$condition"; then
-            echo "The subscription-scoped Role Based Access Control Administrator grant must use condition v2 restricted to Storage Blob Data Contributor for this deployment identity; see README.md, Backend RBAC setup." >&2
+            echo "The subscription-scoped Role Based Access Control Administrator grant must use condition v2 restricted to Storage Blob Data Contributor for this deployment identity." >&2
             exit 1
           fi
           echo "Required subscription-scoped role assignments are present."

@@ -8,64 +8,6 @@ The `state-backend/` Terraform root calls only `modules/backend` and manages the
 
 Before the first run, an Azure administrator must grant the deployment identity subscription `Contributor`, `Locks Contributor`, and `Role Based Access Control Administrator` constrained to assigning only `Storage Blob Data Contributor` to itself. The latter two subscription-scoped grants are broad; the role-assignment condition is essential. The workflow cannot create its own administrative permissions. Dispatch it from `main` before **Terraform deploy**. The deploy workflow stores environment state separately as `dev.tfstate` or `prod.tfstate` and requires an Actions secret named `AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY` containing the full SSH public key.
 
-## Backend RBAC setup
-
-The bootstrap workflow checks for **direct subscription-scoped** assignments on the service principal identified by the GitHub repository variable `AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID` (its object ID, not its application/client ID). If the check reports missing roles, an Azure administrator with permission to manage subscription role assignments must sign in with Azure CLI and grant them. The workflow identity cannot grant these permissions to itself.
-
-Set these values to the same subscription and principal used by the GitHub repository variables:
-
-```bash
-subscription_id="<AZURE_SUBSCRIPTION_ID>"
-principal_id="<AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID>"
-scope="/subscriptions/$subscription_id"
-az account set --subscription "$subscription_id"
-
-az role assignment list --assignee-object-id "$principal_id" --all \
-  --subscription "$subscription_id" \
-  --query "[?scope=='$scope'].{role:roleDefinitionName,condition:condition,version:conditionVersion}" \
-  --output json
-```
-
-Create only assignments that are missing from that list:
-
-```bash
-az role assignment create --assignee-object-id "$principal_id" \
-  --assignee-principal-type ServicePrincipal --role "Contributor" --scope "$scope"
-az role assignment create --assignee-object-id "$principal_id" \
-  --assignee-principal-type ServicePrincipal --role "Locks Contributor" --scope "$scope"
-```
-
-If `Role Based Access Control Administrator` is missing, create it with the following condition, which restricts both creation and deletion of assignments to `Storage Blob Data Contributor` for this principal:
-
-```bash
-condition=$(cat <<EOF
-(
-  (!(ActionMatches{'Microsoft.Authorization/roleAssignments/write'}))
-  OR
-  (
-    @Request[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ba92f5b4-2d11-453d-a403-e96b0029c9fe}
-    AND @Request[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAnyValues:GuidEquals {$principal_id}
-  )
-)
-AND
-(
-  (!(ActionMatches{'Microsoft.Authorization/roleAssignments/delete'}))
-  OR
-  (
-    @Resource[Microsoft.Authorization/roleAssignments:RoleDefinitionId] ForAnyOfAnyValues:GuidEquals {ba92f5b4-2d11-453d-a403-e96b0029c9fe}
-    AND @Resource[Microsoft.Authorization/roleAssignments:PrincipalId] ForAnyOfAnyValues:GuidEquals {$principal_id}
-  )
-)
-EOF
-)
-az role assignment create --assignee-object-id "$principal_id" \
-  --assignee-principal-type ServicePrincipal \
-  --role "Role Based Access Control Administrator" --scope "$scope" \
-  --condition "$condition" --condition-version "2.0"
-```
-
-If that assignment already exists but its condition is incorrect, have the administrator correct the existing assignment instead of adding another grant. Review the condition itself; the workflow's prerequisite check only checks for the version and the presence of the role and principal IDs, not the condition's full semantics. After Azure RBAC changes propagate, dispatch **Bootstrap Terraform state backend** from `main` again.
-
 ## Deployed architecture
 
 ```mermaid
