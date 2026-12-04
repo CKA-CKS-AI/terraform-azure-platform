@@ -213,6 +213,8 @@ If the group was not created, fix the earlier failure first. In particular, the 
 
 ### 5. Restore the dev resource-group permissions
 
+The workflow uses the same deployment identity to grant the resource-group roles. It cannot grant itself that authority from Contributor alone. For this demo, an administrator granted that identity an **unconditional subscription-scoped Role Based Access Control Administrator** role outside Terraform. It survives deletion of the workload resource group and allows the workflow to recreate the group-scoped assignments, but it can also grant powerful roles across the subscription. Protect the identity and GitHub environments; for production, use a separate, tightly controlled permissions identity. If the subscription-level grant is removed, an administrator must re-establish appropriate authority before this workflow can succeed.
+
 Start the Terraform permissions workflow:
 
 ```cmd
