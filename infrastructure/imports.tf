@@ -17,9 +17,10 @@ locals {
   import_prefix         = "opella-${var.environment}"
   import_storage        = "${local.import_resource_group}/providers/Microsoft.Storage/storageAccounts/opella${var.environment}${var.storage_account_suffix}"
   diagnostic_import_ids = {
-    compute  = "${local.import_resource_group}/providers/Microsoft.Compute/virtualMachines/vm-opella-${var.environment}-${var.location}-001|${local.import_prefix}-compute-diagnostics"
-    keyvault = "${local.import_resource_group}/providers/Microsoft.KeyVault/vaults/kvopella${var.environment}${var.storage_account_suffix}|${local.import_prefix}-keyvault-diagnostics"
-    storage  = "${local.import_storage}|${local.import_prefix}-storage-diagnostics"
+    compute           = "${local.import_resource_group}/providers/Microsoft.Compute/virtualMachines/vm-opella-${var.environment}-${var.location}-001|${local.import_prefix}-compute-diagnostics"
+    keyvault          = "${local.import_resource_group}/providers/Microsoft.KeyVault/vaults/kvopella${var.environment}${var.storage_account_suffix}|${local.import_prefix}-keyvault-diagnostics"
+    storage           = "${local.import_storage}|${local.import_prefix}-storage-diagnostics"
+    storage_blob_read = "${local.import_storage}/blobServices/default|${local.import_prefix}-storage-blob-read"
   }
 }
 
@@ -32,5 +33,5 @@ import {
 import {
   for_each = contains(var.existing_diagnostic_imports, "storage_blob_read") ? toset(["storage_blob_read"]) : toset([])
   to       = azurerm_monitor_diagnostic_setting.storage_blob_read
-  id       = "${local.import_storage}/blobServices/default|${local.import_prefix}-storage-blob-read"
+  id       = local.diagnostic_import_ids[each.value]
 }

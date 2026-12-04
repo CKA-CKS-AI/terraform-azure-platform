@@ -57,26 +57,6 @@ on:
         required: false
         type: boolean
         default: false
-      import_compute_diagnostic:
-        description: Import existing compute diagnostic setting
-        required: false
-        type: boolean
-        default: false
-      import_keyvault_diagnostic:
-        description: Import existing Key Vault diagnostic setting
-        required: false
-        type: boolean
-        default: false
-      import_storage_diagnostic:
-        description: Import existing storage diagnostic setting
-        required: false
-        type: boolean
-        default: false
-      import_storage_blob_read_diagnostic:
-        description: Import existing storage blob read diagnostic setting
-        required: false
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -112,22 +92,6 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-
-      - name: Select existing diagnostics for import
-        env:
-          IMPORT_COMPUTE: ${{ inputs.import_compute_diagnostic }}
-          IMPORT_KEYVAULT: ${{ inputs.import_keyvault_diagnostic }}
-          IMPORT_STORAGE: ${{ inputs.import_storage_diagnostic }}
-          IMPORT_STORAGE_BLOB_READ: ${{ inputs.import_storage_blob_read_diagnostic }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          imports=()
-          if [[ "$IMPORT_COMPUTE" == "true" ]]; then imports+=('"compute"'); fi
-          if [[ "$IMPORT_KEYVAULT" == "true" ]]; then imports+=('"keyvault"'); fi
-          if [[ "$IMPORT_STORAGE" == "true" ]]; then imports+=('"storage"'); fi
-          if [[ "$IMPORT_STORAGE_BLOB_READ" == "true" ]]; then imports+=('"storage_blob_read"'); fi
-          (IFS=,; printf 'TF_VAR_existing_diagnostic_imports=[%s]\n' "${imports[*]}" >> "$GITHUB_ENV")
 
       - name: Validate VM bootstrap SSH public key
         run: |
@@ -173,6 +137,51 @@ jobs:
             -backend-config="resource_group_name=${{ vars.AZURE_BACKEND_RG }}" \
             -backend-config="storage_account_name=${{ vars.AZURE_BACKEND_STORAGE }}" \
             -backend-config="container_name=${{ vars.AZURE_BACKEND_CONTAINER }}"
+
+      - name: Discover existing diagnostics for Terraform import
+        working-directory: infrastructure
+        env:
+          ENVIRONMENT: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          error_file="$(mktemp)"
+          trap 'rm -f "$error_file"' EXIT
+          for attempt in {1..20}; do
+            if console_output="$(printf '%s\n' 'jsonencode({for k, v in local.diagnostic_import_ids : k => nonsensitive(v)})' |
+              terraform console -no-color -var-file="../environments/$ENVIRONMENT/terraform.tfvars" 2>"$error_file")"; then
+              break
+            fi
+            if [[ "$attempt" -eq 20 ]] || ! grep -Fq 'Error acquiring the state lock' "$error_file"; then
+              cat "$error_file" >&2
+              exit 1
+            fi
+            echo "Terraform state is locked; retrying discovery in 15 seconds ($attempt/20)."
+            sleep 15
+          done
+          ids="$(printf '%s\n' "$console_output" | sed -n '/^"/p' |
+            jq -ser 'if length == 1 and (.[0] | type) == "string" then .[0] | fromjson else error("Invalid Terraform console output") end')"
+          rows="$(jq -er 'if type == "object" and length == 4 then to_entries[] | [.key, .value] | @tsv else error("Invalid diagnostic import IDs") end' <<<"$ids")"
+          imports=()
+          while IFS=$'\t' read -r name import_id; do
+            import_id="${import_id%$'\r'}"
+            resource="${import_id%|*}"
+            setting="${import_id##*|}"
+            if settings="$(az monitor diagnostic-settings list --resource "$resource" --query '[].name' -o json --only-show-errors 2>"$error_file")"; then
+              found="$(jq -er --arg name "$setting" 'if type == "array" and all(.[]; type == "string") then (index($name) != null | tostring) else error("Invalid diagnostic settings response") end' <<<"$settings")"
+              if [[ "$found" == "true" ]]; then
+                imports+=("$name")
+              fi
+            elif grep -Eq '^ERROR: \((ResourceNotFound|ResourceGroupNotFound)\)' "$error_file"; then
+              echo "Diagnostic target for $name does not exist yet."
+            else
+              cat "$error_file" >&2
+              exit 1
+            fi
+          done <<<"$rows"
+          import_json="$(printf '%s\n' "${imports[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')"
+          echo "Diagnostics found for import: $import_json"
+          printf 'TF_VAR_existing_diagnostic_imports=%s\n' "$import_json" >> "$GITHUB_ENV"
 
       - name: Validate configuration
         working-directory: infrastructure

@@ -26,6 +26,10 @@ run "no_diagnostic_imports" {
     condition     = nonsensitive(local.import_storage) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-opella-dev-eastus-001/providers/Microsoft.Storage/storageAccounts/opelladevdev002"
     error_message = "The blob diagnostic import target must match the configured storage account."
   }
+  assert {
+    condition     = nonsensitive(local.diagnostic_import_ids["storage_blob_read"]) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-opella-dev-eastus-001/providers/Microsoft.Storage/storageAccounts/opelladevdev002/blobServices/default|opella-dev-storage-blob-read"
+    error_message = "The blob diagnostic import ID must match the configured blob service."
+  }
 }
 
 run "invalid_diagnostic_import" {

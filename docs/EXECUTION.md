@@ -80,9 +80,9 @@ Start the **Terraform workload permissions** workflow for `dev` and review and a
 For the first run, if the roles already exist, enter their full Azure IDs in `existing_role_assignment_ids` as a JSON map with keys `rbac_administrator` and `locks_contributor`. Import both into the new state before Terraform manages them. Do not run the old local RBAC bootstrap against the same assignments afterwards. Wait about 5 to 10 minutes for Azure to propagate newly created roles.
 
 ### Step 5: Second workflow run (completes the build)
-Run a fresh workload workflow. If diagnostic settings exist in Azure but are not in workload state, select the matching diagnostic import checkboxes. Only select settings that actually exist. Terraform plans the imports alongside the other changes; review the plan before approval.
+Run a fresh workload workflow. It discovers the configured diagnostic settings already present in Azure, and Terraform plans imports for those not yet tracked. Review the imports and other changes before approval; do not import a setting managed by another Terraform state.
 
-Repeat plans reconcile managed resources. Imports must be selected when existing resources are not yet tracked, and require the selected resources to exist.
+Repeat plans reconcile managed resources. Discovery fails the plan if Azure cannot be queried, rather than assuming an inaccessible setting is absent.
 
 ## 4. What the workflow does, step by step
 
@@ -91,9 +91,10 @@ plan job
   1. Azure login with OIDC (no stored secret)
   2. open-backend-network.sh         temporarily allows this runner's IP on the state firewall
   3. terraform-init-with-retry.sh    init, retrying while access propagates
-  4. terraform validate
-  5. validate-contract.ps1           checks the environment files before planning
-  6. terraform plan, including explicitly selected import blocks -> uploaded as an artifact
+  4. discover matching diagnostics for Terraform import
+  5. terraform validate
+  6. validate-contract.ps1           checks the environment files before planning
+  7. terraform plan, including discovered imports -> uploaded as an artifact
   8. close-backend-network.sh        always runs; restores the firewall
 
 apply job (waits for GitHub Environment approval)
@@ -108,7 +109,7 @@ apply job (waits for GitHub Environment approval)
 | Script | Problem | Use case |
 |---|---|---|
 | `bootstrap-state-backend.sh` | Chicken-and-egg: state storage cannot be created by the Terraform that needs it. | First setup, or recovery after the state account is lost. Idempotent. |
-| `open-backend-network.sh` / `close-backend-network.sh` | The state account is firewalled (default Deny), but GitHub-hosted runners have changing IPs. | Opens the firewall for one runner IP for the job, then restores the previous settings even if the job fails. Records the prior state so it never widens exposure permanently. |
+| `open-backend-network.sh` / `close-backend-network.sh` | The state account is firewalled (default Deny), but GitHub-hosted runners have changing IPs. | Temporarily opens backend access and attempts to restore the previous settings; an interrupted runner may leave the firewall open. |
 | `terraform-init-with-retry.sh` | Right after the firewall or a role change, Azure returns 403 for a short time. | Retries init only on authorization errors, and fails fast on anything else. |
 | `validate-contract.ps1` / `verify-deployment.ps1` | Catch missing environment files before planning, and wrong outputs after applying. | Guard rails at both ends of the pipeline. |
 | `destroy-environment.sh` | Teardown must remove the workload without touching the state. | Shows a destroy plan and requires typing `destroy-<env>`. Preserves the backend. |
@@ -228,9 +229,9 @@ Review the plan and approve both protected jobs if required. Wait for Azure RBAC
 
 ### 6. Start a fresh deployment
 
-Dispatch a **new** run to create a fresh plan from the partial state; do not rerun only the old apply. If diagnostic settings already exist outside state, use **Actions > Terraform deploy > Run workflow** and select only the corresponding import checkboxes. Leave them unchecked when no imports are needed. Terraform includes selected imports in the reviewed plan. Plan artifacts are scoped to a workflow attempt, so a failed-job-only rerun cannot reuse a plan from an earlier attempt.
+Dispatch a **new** run to create a fresh plan from the partial state; do not rerun only the old apply. The plan automatically discovers the configured diagnostic settings and includes any required imports. Review the plan and verify the settings are not managed by another state before approval. Plan artifacts are scoped to a workflow attempt, so a failed-job-only rerun cannot reuse a plan from an earlier attempt.
 
-If no diagnostic imports are needed, dispatch from CMD:
+Dispatch from CMD:
 
 ```cmd
 gh workflow run terraform-deploy.yml --ref main -f environment=dev

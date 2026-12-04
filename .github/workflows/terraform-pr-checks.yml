@@ -57,6 +57,9 @@ jobs:
         working-directory: infrastructure
         run: terraform test
 
+      - name: Test diagnostic discovery
+        run: python3 tests/diagnostic-discovery.test.py
+
       - name: Install TFLint
         uses: terraform-linters/setup-tflint@v4
 
