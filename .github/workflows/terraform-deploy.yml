@@ -69,6 +69,21 @@ jobs:
       - name: Check out source
         uses: actions/checkout@v4
 
+      - name: Validate VM bootstrap SSH public key
+        run: |
+          set -euo pipefail
+          if [[ -z "${TF_VAR_bootstrap_ssh_public_key//[[:space:]]/}" ]]; then
+            echo "::error::Set the repository Actions secret AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY to the VM bootstrap OpenSSH public key. Environment secrets are not available to the plan job."
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/bootstrap-ssh-key.pub"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$TF_VAR_bootstrap_ssh_public_key" > "$key_file"
+          if ! ssh-keygen -l -f "$key_file"; then
+            echo "::error::The AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY repository secret must contain a valid OpenSSH public key."
+            exit 1
+          fi
+
       - name: Install Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -108,16 +123,6 @@ jobs:
         if: ${{ github.event_name == 'push' || github.event.inputs.environment == 'dev' }}
         working-directory: infrastructure
         run: bash ../scripts/import-existing-dev-diagnostics.sh
-
-      - name: Validate VM bootstrap SSH public key
-        env:
-          BOOTSTRAP_SSH_PUBLIC_KEY: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
-        run: |
-          set -euo pipefail
-          key_file="$RUNNER_TEMP/bootstrap-ssh-key.pub"
-          printf '%s\n' "$BOOTSTRAP_SSH_PUBLIC_KEY" > "$key_file"
-          trap 'rm -f "$key_file"' EXIT
-          ssh-keygen -l -f "$key_file"
 
       - name: Create plan
         working-directory: infrastructure
