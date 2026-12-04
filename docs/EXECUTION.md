@@ -271,4 +271,25 @@ if ($LASTEXITCODE -ne 0) { throw "Backend bootstrap failed" }
 
 The script creates an **empty** backend and grants backend blob access. It does not restore state. If any workload resources survived, restore the state backup or reconcile and import them before approving a deployment.
 
-Run **Terraform deploy** on `main` with `deploy` and `dev`; leave the recovery fields unchanged. Review the plan before approving. If it fails on role assignments after creating the dev resource group, an administrator must ensure the identity has authority to manage those assignments. Run **Terraform workload permissions** for `dev`, review and approve its plan, wait for role propagation, then start a fresh deploy.
+### Pipeline order and parameters
+
+For a normal repeat run without deleting the resource group, run **Terraform deploy** only. Select the values below, review the plan, and approve apply only if the changes are expected.
+
+| Terraform deploy field | Normal deployment value | Purpose |
+|---|---|---|
+| Branch | `main` | Version of the workflow to run |
+| Action | `deploy` | Plans and applies the workload |
+| Environment | `dev` | Targets the dev workload |
+| State to unlock | Leave `workload` | Ignored for deployment |
+| Lock ID | Leave blank | Only for lock recovery |
+| No other writers | Leave unchecked | Only for lock recovery |
+
+After deleting the **entire dev resource group**, use this order once the backend is available:
+
+1. Run **Terraform deploy** with the values above. Review its plan and approve apply. It creates the dev resource group, but may fail later if its resource-group-scoped permissions were deleted.
+2. Confirm `rg-opella-dev-eastus-001` exists. Run **Terraform workload permissions** on branch `main`, selecting environment `dev`. Review its plan and approve its protected jobs. An administrator must first grant the deployment identity authority to manage role assignments if it lacks that authority.
+3. Wait for any new Azure roles to propagate, typically 5–10 minutes. Start a **fresh Terraform deploy** with the same values and review its plan.
+
+If the first deployment fails before creating the resource group, resolve that failure before starting the permissions workflow. Existing role assignments and diagnostics are discovered for Terraform imports; review the plan and ensure no other Terraform state manages them.
+
+The `recover_lock` action is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 9.
