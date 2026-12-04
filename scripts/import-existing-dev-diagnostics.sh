@@ -104,3 +104,8 @@ import_if_existing \
   'module.monitoring.azurerm_monitor_diagnostic_setting.this["storage"]' \
   "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/opelladevdev002" \
   "opella-dev-storage-diagnostics"
+
+import_if_existing \
+  'azurerm_monitor_diagnostic_setting.storage_blob_read' \
+  "/subscriptions/$ARM_SUBSCRIPTION_ID/resourceGroups/$RESOURCE_GROUP/providers/Microsoft.Storage/storageAccounts/opelladevdev002/blobServices/default" \
+  "opella-dev-storage-blob-read"
