@@ -5,6 +5,7 @@ on:
     branches:
       - main
     paths:
+      - .github/workflows/terraform-deploy.yml
       - infrastructure/**
       - modules/bastion/**
       - modules/compute/**
@@ -19,6 +20,7 @@ on:
       - scripts/import-existing-dev-diagnostics.sh
       - scripts/open-backend-network.sh
       - scripts/terraform-init-with-retry.sh
+      - scripts/validate-contract.ps1
       - scripts/verify-deployment.ps1
   workflow_dispatch:
     #checkov:skip=CKV_GHA_7:Input selects the environment; apply remains independently protected.

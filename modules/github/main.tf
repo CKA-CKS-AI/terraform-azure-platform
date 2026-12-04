@@ -14,7 +14,6 @@ variable "repository_name" { type = string }
 variable "description" { type = string }
 variable "visibility" { type = string }
 variable "application_client_id" { type = string }
-variable "service_principal_object_id" { type = string }
 variable "tenant_id" { type = string }
 variable "subscription_id" { type = string }
 variable "backend_resource_group" { type = string }
@@ -31,17 +30,16 @@ variable "cost_center" { type = string }
 
 locals {
   actions_variables = {
-    AZURE_CLIENT_ID                     = var.application_client_id
-    AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID = var.service_principal_object_id
-    AZURE_TENANT_ID                     = var.tenant_id
-    AZURE_SUBSCRIPTION_ID               = var.subscription_id
-    AZURE_BACKEND_RG                    = var.backend_resource_group
-    AZURE_BACKEND_STORAGE               = var.backend_storage_account
-    AZURE_BACKEND_CONTAINER             = var.backend_container
-    AZURE_LOCATION                      = var.location
-    AZURE_PROJECT                       = var.project
-    AZURE_OWNER                         = var.owner
-    AZURE_COST_CENTER                   = var.cost_center
+    AZURE_CLIENT_ID         = var.application_client_id
+    AZURE_TENANT_ID         = var.tenant_id
+    AZURE_SUBSCRIPTION_ID   = var.subscription_id
+    AZURE_BACKEND_RG        = var.backend_resource_group
+    AZURE_BACKEND_STORAGE   = var.backend_storage_account
+    AZURE_BACKEND_CONTAINER = var.backend_container
+    AZURE_LOCATION          = var.location
+    AZURE_PROJECT           = var.project
+    AZURE_OWNER             = var.owner
+    AZURE_COST_CENTER       = var.cost_center
   }
 }
 

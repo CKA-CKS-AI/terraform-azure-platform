@@ -11,6 +11,7 @@ require_env() {
 
 require_env AZURE_BACKEND_RG
 require_env AZURE_BACKEND_STORAGE
+require_env AZURE_BACKEND_CONTAINER
 require_env RUNNER_TEMP
 require_env GITHUB_RUN_ID
 require_env GITHUB_RUN_ATTEMPT
@@ -31,7 +32,7 @@ if [[ -e "$STATE_FILE" ]]; then
   exit 1
 fi
 
-RUNNER_IP="${AZURE_BACKEND_RUNNER_IP:-$(curl --ipv4 --fail --silent --show-error --retry 3 --connect-timeout 10 https://api.ipify.org)}"
+RUNNER_IP=$(curl --ipv4 --fail --silent --show-error --retry 3 --connect-timeout 10 https://api.ipify.org)
 if ! python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$RUNNER_IP"; then
   echo "The runner egress lookup did not return a valid IPv4 address." >&2
   exit 1
@@ -119,23 +120,13 @@ fi
 
 echo "Waiting for Azure AD data-plane access to the state container"
 for attempt in {1..30}; do
-  if [[ -n "${AZURE_BACKEND_CONTAINER:-}" ]]; then
-    probe_error=$(az storage blob list \
-      --account-name "$AZURE_BACKEND_STORAGE" \
-      --container-name "$AZURE_BACKEND_CONTAINER" \
-      --auth-mode login \
-      --num-results 1 \
-      --only-show-errors \
-      --output none 2>&1) && probe_succeeded=true || probe_succeeded=false
-  else
-    probe_error=$(az storage container list \
-      --account-name "$AZURE_BACKEND_STORAGE" \
-      --auth-mode login \
-      --only-show-errors \
-      --output none 2>&1) && probe_succeeded=true || probe_succeeded=false
-  fi
-
-  if [[ "$probe_succeeded" == "true" ]]; then
+  if probe_error=$(az storage blob list \
+    --account-name "$AZURE_BACKEND_STORAGE" \
+    --container-name "$AZURE_BACKEND_CONTAINER" \
+    --auth-mode login \
+    --num-results 1 \
+    --only-show-errors \
+    --output none 2>&1); then
     echo "State backend data-plane access is ready."
     break
   fi

@@ -3,7 +3,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Create or reconcile an Azure Storage backend for Terraform state operations.
+Create or reconcile an Azure Storage backend for local Terraform state operations.
 
 Usage:
   ./scripts/bootstrap-state-backend.sh \
@@ -13,25 +13,21 @@ Usage:
     [--storage-account <globally-unique-storage-account-name>] \
     [--container <container-name>] \
     [--allowed-ip <public-ipv4-address>] \
-    [--ephemeral-allowed-ip] \
     [--owner <owner>] \
     [--cost-center <cost-center>] \
     [--terraform-principal-id <service-principal-object-id>] \
     [--skip-lock]
 
-The script requires an authenticated Azure CLI session. It grants the signed-in
-user Storage Blob Data Contributor when an interactive user is present. Pass
---terraform-principal-id to grant the GitHub OIDC service principal the same
-backend data-plane permission. The caller also needs permission to create the
-resource group, storage resources, role assignment, and deletion lock.
+The script requires an interactive Azure CLI sign-in. It grants the signed-in user
+Storage Blob Data Contributor. Pass --terraform-principal-id to grant the GitHub
+OIDC service principal the same backend data-plane permission.
 
 The checked-in defaults target the current local test backend. The script detects the
 caller public IP automatically when --allowed-ip is omitted and curl is available.
-Use --ephemeral-allowed-ip in CI to remove a firewall rule added by this run.
 
-The storage firewall allows only the configured IP plus AzureServices bypass; a
-local IP rule will not permit GitHub-hosted runners. CI should pass
---ephemeral-allowed-ip so the runner rule is removed after bootstrap.
+Use the public IPv4 address of the machine running Terraform. A firewall
+that permits only a local IP will not permit GitHub-hosted runners; use a self-hosted
+runner with a known egress IP or add an approved egress range before GitHub deployment.
 EOF
 }
 
@@ -56,7 +52,6 @@ OWNER="platform-team@contoso.com"
 COST_CENTER="CC0000"
 TERRAFORM_PRINCIPAL_ID="${TERRAFORM_PRINCIPAL_ID:-}"
 CREATE_LOCK=true
-EPHEMERAL_ALLOWED_IP=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -66,7 +61,6 @@ while [[ $# -gt 0 ]]; do
     --storage-account) STORAGE_ACCOUNT="${2:-}"; shift 2 ;;
     --container) CONTAINER="${2:-}"; shift 2 ;;
     --allowed-ip) ALLOWED_IP="${2:-}"; shift 2 ;;
-    --ephemeral-allowed-ip) EPHEMERAL_ALLOWED_IP=true; shift ;;
     --owner) OWNER="${2:-}"; shift 2 ;;
     --cost-center) COST_CENTER="${2:-}"; shift 2 ;;
     --terraform-principal-id) TERRAFORM_PRINCIPAL_ID="${2:-}"; shift 2 ;;
@@ -93,7 +87,7 @@ if ! az account show >/dev/null 2>&1; then
 fi
 
 if [[ -z "$ALLOWED_IP" ]] && command -v curl >/dev/null 2>&1; then
-  ALLOWED_IP=$(curl --ipv4 --fail --silent --show-error --max-time 10 https://api.ipify.org || true)
+  ALLOWED_IP=$(curl --fail --silent --show-error --max-time 10 https://api.ipify.org || true)
 fi
 
 require_value "--allowed-ip (or an internet connection for automatic detection)" "$ALLOWED_IP"
@@ -114,24 +108,6 @@ if [[ "$ALLOWED_IP" == */* ]]; then
 fi
 
 az account set --subscription "$SUBSCRIPTION_ID"
-
-RULE_ADDED=false
-cleanup_ephemeral_network_rule() {
-  if [[ "$EPHEMERAL_ALLOWED_IP" != true || "$RULE_ADDED" != true ]]; then
-    return
-  fi
-
-  if ! az storage account network-rule remove \
-    --resource-group "$RESOURCE_GROUP" \
-    --account-name "$STORAGE_ACCOUNT" \
-    --ip-address "$ALLOWED_IP" \
-    --output none; then
-    echo "Could not remove temporary backend firewall rule for '$ALLOWED_IP'." >&2
-    return 1
-  fi
-  echo "Removed temporary backend firewall rule for $ALLOWED_IP."
-}
-trap cleanup_ephemeral_network_rule EXIT
 
 echo "Ensuring resource group exists: $RESOURCE_GROUP"
 az group create \
@@ -175,33 +151,26 @@ az storage account blob-service-properties update \
   --output none
 
 echo "Restricting storage firewall access to: $ALLOWED_IP"
+az storage account network-rule add \
+  --resource-group "$RESOURCE_GROUP" \
+  --account-name "$STORAGE_ACCOUNT" \
+  --ip-address "$ALLOWED_IP" \
+  --output none
+
 az storage account update \
   --name "$STORAGE_ACCOUNT" \
   --resource-group "$RESOURCE_GROUP" \
-  --public-network-access Enabled \
   --default-action Deny \
   --bypass AzureServices \
   --output none
-
-EXISTING_IP_RULE_COUNT=$(az storage account network-rule list \
-  --resource-group "$RESOURCE_GROUP" \
-  --account-name "$STORAGE_ACCOUNT" \
-  --query "ipRules[?ipAddressOrRange=='$ALLOWED_IP'] | length(@)" \
-  --output tsv)
-if [[ "$EXISTING_IP_RULE_COUNT" == "0" ]]; then
-  az storage account network-rule add \
-    --resource-group "$RESOURCE_GROUP" \
-    --account-name "$STORAGE_ACCOUNT" \
-    --ip-address "$ALLOWED_IP" \
-    --output none
-  RULE_ADDED=true
-fi
 
 STORAGE_SCOPE=$(az storage account show \
   --name "$STORAGE_ACCOUNT" \
   --resource-group "$RESOURCE_GROUP" \
   --query id \
   --output tsv)
+
+LOCAL_USER_OBJECT_ID=$(az ad signed-in-user show --query id --output tsv)
 
 ensure_blob_role() {
   local principal_id="$1"
@@ -225,21 +194,14 @@ ensure_blob_role() {
   fi
 }
 
-LOCAL_USER_OBJECT_ID=""
-if LOCAL_USER_OBJECT_ID=$(az ad signed-in-user show --query id --output tsv 2>/dev/null) &&
-  [[ -n "$LOCAL_USER_OBJECT_ID" ]]; then
-  ensure_blob_role "$LOCAL_USER_OBJECT_ID" "User"
-elif [[ -z "$TERRAFORM_PRINCIPAL_ID" ]]; then
-  echo "No interactive Azure user was found; pass --terraform-principal-id for service-principal authentication." >&2
-  exit 1
-fi
+ensure_blob_role "$LOCAL_USER_OBJECT_ID" "User"
 
 if [[ -n "$TERRAFORM_PRINCIPAL_ID" ]]; then
   ensure_blob_role "$TERRAFORM_PRINCIPAL_ID" "ServicePrincipal"
 fi
 
 echo "Waiting for Azure RBAC propagation before creating the state container"
-for attempt in {1..30}; do
+for attempt in {1..12}; do
   if az storage container create \
     --account-name "$STORAGE_ACCOUNT" \
     --name "$CONTAINER" \
@@ -249,8 +211,8 @@ for attempt in {1..30}; do
     break
   fi
 
-  if [[ "$attempt" == "30" ]]; then
-    echo "Could not create the container after waiting five minutes for RBAC propagation." >&2
+  if [[ "$attempt" == "12" ]]; then
+    echo "Could not create the container after waiting for RBAC propagation." >&2
     exit 1
   fi
 
