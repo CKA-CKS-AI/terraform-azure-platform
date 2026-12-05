@@ -1,9 +1,26 @@
-# Execution Guide: Rebuild Order and Why Each Script Exists
+# Execution guide
 
 This guide answers two questions:
 
 1. If someone deleted resources in the portal, what do I run, and in what order?
 2. Why does each script exist, and what problem does it solve?
+
+## Renaming an existing deployment
+
+Changing the resource prefix requires replacement; Azure resource group, VM,
+storage account and Key Vault names cannot be renamed in place. Recover the
+original workload and permissions state before proceeding. An empty backend
+cannot identify resources left in Azure.
+
+Run **Terraform deploy** with `action=plan_replacement` to review the full
+workload plan without applying it. The plan is an artifact and may contain
+sensitive data. The normal bootstrap stage refuses resource-group replacement;
+it must not be used to delete a populated group. After reviewing the plan,
+back up state and data, then decommission the old workload using its original
+state and a reviewed destroy plan before deploying the renamed resources.
+Resource locks, backup retention and Key Vault recovery can require additional
+manual work. If the original state cannot be recovered, inventory and
+reconcile the surviving resources before taking action.
 
 ## 1. Mental model: four layers, each depends on the one above
 
@@ -102,7 +119,7 @@ apply job (waits for GitHub Environment approval)
  12. close-backend-network.sh        always runs
 ```
 
-## 5. Why each script exists (talking points)
+## 5. Scripts
 
 | Script | Problem | Use case |
 |---|---|---|
@@ -113,7 +130,7 @@ apply job (waits for GitHub Environment approval)
 | `destroy-environment.sh` | Teardown must remove the workload without touching the state. | Shows a destroy plan and requires typing `destroy-<env>`. Preserves the backend. |
 | `remove-state-backend.sh` | Full cleanup of the backend after the workload is gone. | Checks ownership tags and refuses to delete a resource group holding other resources. |
 
-## 6. Known limitations (be upfront about these)
+## 6. Known limitations
 
 - **Bootstrap authority:** group-scoped roles disappear with the group. An administrator must grant the deployment identity authority outside that group to create it and assign roles. The same identity is used for bootstrap and workload deployment here; this is not privilege separation.
 - **Targeted bootstrap:** the workflow uses narrowly targeted Terraform plans only for the group and missing diagnostic parents. Prerequisite plans that include updates, replacements or deletions are rejected; reconcile those separately. A final untargeted plan is always reviewed before apply.
@@ -123,15 +140,7 @@ apply job (waits for GitHub Environment approval)
 - **Demo identity and network:** reusing the workload identity for the privileged permissions workflow means workload jobs inherit its role-assignment privileges. `AZURE_BACKEND_NETWORK_MODE=demo-open` temporarily permits all public IPs to reach the state account, still subject to Azure authentication. This is not a production security design; runner failure can prevent cleanup.
 - **Key Vault purge protection** protects the data, but it blocks reusing the name for 90 days. This is intentional.
 
-## 7. Short answers for a recruiter
-
-- **Why so many scripts?** Because a platform has bootstrap problems a pipeline cannot solve on its own: where state lives, who can grant permissions, and how a locked-down state store stays reachable. Each script removes one manual, error-prone step and is safe to run again.
-- **Why not deploy everything from the portal?** Portal changes are not reviewable, not repeatable and drift from code. Here, every change goes through a plan, a diff and an approval.
-- **Why OIDC?** No long-lived secret exists to leak. The token is issued per run and tied to this repository and branch.
-- **Why is privileged identity bootstrap separate?** A pipeline cannot safely grant itself its initial privileges. A separate privileged identity and protected approval are the production target.
-- **What happens if someone deletes resources in the portal?** Terraform detects the drift on the next plan and recreates them. The cases that need extra care are locks, Key Vault purge protection and lost state, and this guide lists them.
-
-## 8. Copyable Windows CMD order after deleting the resource groups
+## 7. Windows CMD rebuild procedure
 
 These commands are for **Command Prompt (cmd.exe)**, not PowerShell or a `.bat` file. Run them from the repository root, one block at a time; stop and fix any error before continuing. They rebuild **dev** through GitHub Actions, not by running Terraform apply locally.
 
@@ -140,7 +149,7 @@ Prerequisites: Azure CLI, GitHub CLI, Terraform 1.11.4 and Git for Windows (Git 
 ### 1. Sign in and identify the existing settings
 
 ```cmd
-cd /d "C:\Users\chakr\OneDrive\Desktop\Assignment\opella-assignment\terraform-azure-platform"
+cd /d "REPLACE_WITH_PATH_TO_TERRAFORM_AZURE_PLATFORM"
 az login
 gh auth login
 gh repo view
@@ -156,7 +165,7 @@ set "LOCATION=REPLACE_AZURE_LOCATION"
 set "BACKEND_RG=REPLACE_AZURE_BACKEND_RG"
 set "BACKEND_STORAGE=REPLACE_AZURE_BACKEND_STORAGE"
 set "BACKEND_CONTAINER=REPLACE_AZURE_BACKEND_CONTAINER"
-set "DEV_RG=rg-opella-dev-%LOCATION%-001"
+set "DEV_RG=rg-assign-dev-%LOCATION%-001"
 az account set --subscription "%SUBSCRIPTION_ID%"
 az ad sp show --id "%CLIENT_ID%" --query id --output tsv
 ```
@@ -212,7 +221,7 @@ The workflow uses the same deployment identity to grant the resource-group roles
 
 The permissions workflow discovers existing assignments automatically. Review imports and role changes, ensure no other state manages them, and do not run the legacy local bootstrap after importing them into the permissions state. Role propagation may still take several minutes.
 
-## 9. Recover a stale Terraform state lock
+## 8. Recover a stale Terraform state lock
 
 Plan and apply wait up to five minutes for a temporary lock. A cancelled or interrupted Terraform process can leave an Azure blob lease behind indefinitely; waiting or rerunning cannot safely remove it. Deleting an Azure resource lock does not release a Terraform state lease.
 
@@ -225,7 +234,7 @@ Before recovery, confirm that **no Terraform process anywhere** is using the sel
 
 Never automatically force-unlock a state or use `-lock=false`: doing so while another process is active can corrupt the state.
 
-## 10. Fresh rebuild after deleting workload and backend
+## 9. Fresh rebuild after deleting workload and backend
 
 Before deletion, back up the Terraform state and any data you need to a secure location outside the repository. State can contain secrets. Keep the Entra deployment identity and GitHub variables and secrets. Resource locks, Recovery Services backups and soft-deleted Key Vaults may prevent complete deletion or name reuse.
 
@@ -234,7 +243,7 @@ If you want to recover a deleted backend account, try Azure Portal **Storage acc
 For an intentional fresh rebuild, after confirming all workload and backend resources are deleted, run from PowerShell:
 
 ```powershell
-cd "C:\Users\chakr\OneDrive\Desktop\Assignment\opella-assignment\terraform-azure-platform"
+Set-Location "REPLACE_WITH_PATH_TO_TERRAFORM_AZURE_PLATFORM"
 az login
 if ($LASTEXITCODE -ne 0) { throw "Azure login failed" }
 az account set --subscription 47ec0b7d-108b-4f6e-bf10-2f3334ccf901
@@ -273,4 +282,4 @@ For a normal repeat run without deleting the resource group, run **Terraform dep
 
 After deleting the **entire dev resource group**, restore the backend if needed and run **Terraform deploy**. Review and approve the group, permissions, prerequisite and final plans as applicable. Existing role assignments and diagnostics may be imported; ensure no other state manages them. If Azure authorization has not propagated or any stage fails, resolve the error and start a fresh run.
 
-The `recover_lock` action is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 9.
+The `recover_lock` action is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 8.

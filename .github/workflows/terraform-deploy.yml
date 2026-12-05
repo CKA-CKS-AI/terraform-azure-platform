@@ -29,12 +29,13 @@ on:
     #checkov:skip=CKV_GHA_7:Input selects the environment; apply remains independently protected.
     inputs:
       action:
-        description: Deploy or recover a stale state lock
+        description: Deploy, review a rename, or recover a stale state lock
         required: true
         type: choice
         default: deploy
         options:
           - deploy
+          - plan_replacement
           - recover_lock
       environment:
         description: Azure environment
@@ -317,6 +318,68 @@ jobs:
         env:
           AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
           AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+        run: bash scripts/close-backend-network.sh
+
+  replacement_plan:
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.action == 'plan_replacement' }}
+    name: Review resource rename
+    runs-on: ubuntu-latest
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      TF_VAR_bootstrap_ssh_public_key: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
+      AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+      AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+      AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
+      AZURE_BACKEND_NETWORK_MODE: ${{ vars.AZURE_BACKEND_NETWORK_MODE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Open backend access
+        run: bash scripts/open-backend-network.sh
+      - name: Initialize Terraform
+        working-directory: infrastructure
+        run: |
+          bash ../scripts/terraform-init-with-retry.sh \
+            -backend-config="../environments/$ENVIRONMENT/backend.hcl" \
+            -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
+            -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
+            -backend-config="container_name=$AZURE_BACKEND_CONTAINER"
+      - name: Confirm existing workload state
+        working-directory: infrastructure
+        run: |
+          set -euo pipefail
+          if ! group="$(terraform show -json | jq -er '
+            [.values.root_module.resources[]? | select(.address == "azurerm_resource_group.this") | .values.name] |
+            if length == 1 and (.[0] | type) == "string" and .[0] != "" then .[0]
+            else error("Existing workload group not found in state") end')"; then
+            echo "::error::Existing workload state is missing. Restore it before reviewing replacement; an empty backend is not sufficient." >&2
+            exit 1
+          fi
+          echo "Reviewing replacement of the resource group recorded in Terraform state: $group"
+      - name: Plan replacement
+        working-directory: infrastructure
+        run: |
+          set -euo pipefail
+          terraform plan -input=false -lock-timeout=5m \
+            -var-file="../environments/$ENVIRONMENT/terraform.tfvars" -out=replacement.tfplan
+          terraform show -no-color replacement.tfplan > replacement.tfplan.txt
+      - name: Upload replacement plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-replacement-${{ inputs.environment }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: infrastructure/replacement.tfplan.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Restore backend network
+        if: always()
         run: bash scripts/close-backend-network.sh
 
   recover_lock:

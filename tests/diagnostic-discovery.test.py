@@ -159,5 +159,32 @@ jq() { "$JQ_PATH" "$@"; }
         self.assertEqual(output.strip(), "required=true")
 
 
+class ReplacementStateTests(unittest.TestCase):
+    def run_guard(self, state):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        step = workflow.split("      - name: Confirm existing workload state\n", 1)[1]
+        script = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
+        jq = os.environ.get("TEST_JQ") or shutil.which("jq")
+        if not jq:
+            self.fail("jq is required to test the replacement state guard")
+        mocks = 'terraform() { printf "%s\\n" "$MOCK_STATE"; }\njq() { "$JQ_PATH" "$@"; }\n'
+        return subprocess.run(
+            [os.environ.get("TEST_BASH", "bash"), "-c", mocks + textwrap.dedent(script)],
+            env=dict(os.environ, MOCK_STATE=json.dumps(state), JQ_PATH=jq),
+            capture_output=True, text=True, check=False,
+        )
+
+    def test_requires_existing_resource_group_in_state(self):
+        state = {"values": {"root_module": {"resources": [
+            {"address": "azurerm_resource_group.this", "values": {"name": "rg-existing"}}
+        ]}}}
+        self.assertEqual(self.run_guard(state).returncode, 0)
+        for empty_state in ({}, {"values": {"root_module": {"resources": []}}}):
+            with self.subTest(state=empty_state):
+                result = self.run_guard(empty_state)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Existing workload state is missing", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

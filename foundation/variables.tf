@@ -15,7 +15,7 @@ variable "location" {
 
 variable "name_prefix" {
   type    = string
-  default = "opella-tf"
+  default = "assign-tf"
 }
 
 variable "github_owner" {
@@ -62,7 +62,7 @@ variable "application" {
 
 variable "project" {
   type    = string
-  default = "opella-infrastructure"
+  default = "assign-infrastructure"
 }
 
 variable "role_scope" {

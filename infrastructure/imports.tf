@@ -13,14 +13,13 @@ variable "existing_diagnostic_imports" {
 }
 
 locals {
-  import_resource_group = "/subscriptions/${var.subscription_id}/resourceGroups/rg-opella-${var.environment}-${var.location}-001"
-  import_prefix         = "opella-${var.environment}"
-  import_storage        = "${local.import_resource_group}/providers/Microsoft.Storage/storageAccounts/opella${var.environment}${var.storage_account_suffix}"
+  import_resource_group = "/subscriptions/${var.subscription_id}/resourceGroups/${local.resource_group_name}"
+  import_storage        = "${local.import_resource_group}/providers/Microsoft.Storage/storageAccounts/${local.storage_name}"
   diagnostic_import_ids = {
-    compute           = "${local.import_resource_group}/providers/Microsoft.Compute/virtualMachines/vm-opella-${var.environment}-${var.location}-001|${local.import_prefix}-compute-diagnostics"
-    keyvault          = "${local.import_resource_group}/providers/Microsoft.KeyVault/vaults/kvopella${var.environment}${var.storage_account_suffix}|${local.import_prefix}-keyvault-diagnostics"
-    storage           = "${local.import_storage}|${local.import_prefix}-storage-diagnostics"
-    storage_blob_read = "${local.import_storage}/blobServices/default|${local.import_prefix}-storage-blob-read"
+    compute           = "${local.import_resource_group}/providers/Microsoft.Compute/virtualMachines/${local.vm_name}|${local.name_prefix}-compute-diagnostics"
+    keyvault          = "${local.import_resource_group}/providers/Microsoft.KeyVault/vaults/${local.key_vault_name}|${local.name_prefix}-keyvault-diagnostics"
+    storage           = "${local.import_storage}|${local.name_prefix}-storage-diagnostics"
+    storage_blob_read = "${local.import_storage}/blobServices/default|${local.name_prefix}-storage-blob-read"
   }
 }
 

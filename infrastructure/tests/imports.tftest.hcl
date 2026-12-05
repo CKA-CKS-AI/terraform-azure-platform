@@ -19,15 +19,19 @@ variables {
 run "no_diagnostic_imports" {
   command = plan
   assert {
-    condition     = nonsensitive(local.diagnostic_import_ids["compute"]) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-opella-dev-eastus-001/providers/Microsoft.Compute/virtualMachines/vm-opella-dev-eastus-001|opella-dev-compute-diagnostics"
+    condition     = nonsensitive(local.diagnostic_import_ids["compute"]) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-assign-dev-eastus-001/providers/Microsoft.Compute/virtualMachines/vm-assign-dev-eastus-001|assign-dev-compute-diagnostics"
     error_message = "The compute diagnostic import ID must match the configured VM."
   }
   assert {
-    condition     = nonsensitive(local.import_storage) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-opella-dev-eastus-001/providers/Microsoft.Storage/storageAccounts/opelladevdev002"
+    condition     = nonsensitive(local.import_storage) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-assign-dev-eastus-001/providers/Microsoft.Storage/storageAccounts/assigndevdev002"
     error_message = "The blob diagnostic import target must match the configured storage account."
   }
   assert {
-    condition     = nonsensitive(local.diagnostic_import_ids["storage_blob_read"]) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-opella-dev-eastus-001/providers/Microsoft.Storage/storageAccounts/opelladevdev002/blobServices/default|opella-dev-storage-blob-read"
+    condition     = nonsensitive(local.diagnostic_import_ids["keyvault"]) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-assign-dev-eastus-001/providers/Microsoft.KeyVault/vaults/kvassigndevdev002|assign-dev-keyvault-diagnostics"
+    error_message = "The vault diagnostic import ID must match the configured vault."
+  }
+  assert {
+    condition     = nonsensitive(local.diagnostic_import_ids["storage_blob_read"]) == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-assign-dev-eastus-001/providers/Microsoft.Storage/storageAccounts/assigndevdev002/blobServices/default|assign-dev-storage-blob-read"
     error_message = "The blob diagnostic import ID must match the configured blob service."
   }
 }

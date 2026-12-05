@@ -1,5 +1,9 @@
 locals {
-  name_prefix = "opella-${var.environment}"
+  name_prefix         = "assign-${var.environment}"
+  resource_group_name = "rg-${local.name_prefix}-${var.location}-001"
+  storage_name        = "assign${var.environment}${var.storage_account_suffix}"
+  key_vault_name      = "kv${local.storage_name}"
+  vm_name             = "vm-${local.name_prefix}-${var.location}-001"
   tags = {
     Environment = var.environment
     Application = var.project
@@ -11,7 +15,7 @@ locals {
 }
 
 resource "azurerm_resource_group" "this" {
-  name     = "rg-opella-${var.environment}-${var.location}-001"
+  name     = local.resource_group_name
   location = var.location
   tags     = local.tags
 }
@@ -180,7 +184,7 @@ module "bastion" {
 
 module "storage" {
   source              = "../modules/storage"
-  name                = "opella${var.environment}${var.storage_account_suffix}"
+  name                = local.storage_name
   location            = var.location
   resource_group_name = azurerm_resource_group.this.name
   container_name      = var.container_name
@@ -189,7 +193,7 @@ module "storage" {
 
 module "keyvault" {
   source              = "../modules/keyvault"
-  name                = "kvopella${var.environment}${var.storage_account_suffix}"
+  name                = local.key_vault_name
   location            = var.location
   resource_group_name = azurerm_resource_group.this.name
   tenant_id           = var.tenant_id
@@ -223,7 +227,7 @@ module "private_endpoint_keyvault" {
 
 module "compute" {
   source                   = "../modules/compute"
-  name                     = "vm-opella-${var.environment}-${var.location}-001"
+  name                     = local.vm_name
   location                 = var.location
   resource_group_name      = azurerm_resource_group.this.name
   subnet_id                = module.network.subnet_ids["workload"]

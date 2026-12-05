@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "terraform-rbac.yml"
 SUBSCRIPTION = "00000000-0000-0000-0000-000000000001"
 PRINCIPAL = "00000000-0000-0000-0000-000000000002"
-GROUP = "rg-opella-dev-eastus-001"
+GROUP = "rg-assign-dev-eastus-001"
 SCOPE = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}"
 ROLES = {
     "contributor": "b24988ac-6180-42a0-ab88-20f7382dd24c",

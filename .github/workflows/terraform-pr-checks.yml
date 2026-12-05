@@ -68,6 +68,9 @@ jobs:
       - name: Test role assignment discovery
         run: python3 tests/role-discovery.test.py
 
+      - name: Test deployment output verification
+        run: pwsh tests/verify-deployment.test.ps1
+
       - name: Test backend bootstrap and network scripts
         run: |
           bash tests/bootstrap-state-backend.test.sh

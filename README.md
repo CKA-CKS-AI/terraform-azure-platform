@@ -1,10 +1,14 @@
 # Azure infrastructure assignment
 
-I built this Terraform project for an Azure infrastructure assignment. It defines separate dev and prod workload environments. The workload combines a private Linux VM, private access to Blob Storage and Key Vault, Entra ID access, monitoring, and VM backup.
+Terraform configuration for separate Azure dev and prod environments. The workload combines a private Linux VM, private access to Blob Storage and Key Vault, Entra ID access, monitoring, and VM backup.
 
 The `infrastructure/` root composes the workload modules into one resource group and virtual network. A separate `foundation/` root provides the remote state backend and GitHub deployment identity. GitHub Actions uses OIDC to authenticate to Azure, creates a plan, then applies that saved plan through a protected GitHub Environment. The separate permissions workflow runs the Terraform RBAC module with its own remote state; existing role assignments and diagnostics can be adopted through reviewed import blocks. See [resources and workflows](docs/resources.md) for the architecture and [EXECUTION.md](docs/EXECUTION.md) for prerequisites and recovery order.
 
 The reusable [VNet module](modules/network/README.md) documents its inputs, outputs, example usage, and mocked Terraform tests. Dev and prod have separate configuration and state.
+
+Changing the resource prefix requires a reviewed replacement, not an in-place
+rename. Recover the existing state before planning or destroying an existing
+deployment; see the [migration procedure](docs/EXECUTION.md#renaming-an-existing-deployment).
 
 ## Deployed architecture
 
