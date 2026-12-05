@@ -31,7 +31,6 @@ Source: `infrastructure/main.tf`, `modules/network/main.tf`, `modules/bastion/ma
 | Resource | Why it is deployed / with it | Without it |
 |---|---|---|
 | Workload resource group | Groups environment resources under a common Azure management and permission scope. | Resources need another group and permissions must be scoped differently. |
-| Resource-group `CanNotDelete` lock | Blocks accidental deletion of the group and inherited resources. It does not prevent normal updates. | An authorized user could delete the group more easily. Intentional teardown requires dealing with the lock. |
 | Virtual network (VNet) | Gives the workload a private IP address space. | There is no project network for the VM, Bastion and private endpoints. |
 | Workload subnet | Places the VM in a dedicated subnet. | The VM cannot attach to the intended network segment. |
 | Private-endpoint subnet | Places Storage and Key Vault endpoints in a separate subnet. Private endpoint network policies are disabled on this subnet in the current configuration. | The configured endpoints have no intended subnet; NSG policy enforcement for endpoints needs separate design. |
@@ -84,7 +83,6 @@ Source: `modules/monitoring/main.tf`, `modules/recovery-vault/main.tf`, `infrast
 | Recovery Services vault and its managed identity | Provides the VM backup vault; this configuration selects geo-redundant vault storage. | There is no configured vault for this VM backup. Geo-redundancy is not a substitute for testing restores. |
 | Daily VM backup policy | Schedules backup at 23:00 UTC and retains daily recovery points for 30 days. | There is no configured schedule or retention rule for the protected VM. |
 | Protected VM association | Connects the VM to the vault and backup policy. | Creating a vault and policy alone would not protect this VM. Verify that backup jobs actually succeed. |
-| Vault `CanNotDelete` lock | Helps protect the Recovery Services vault from accidental deletion. | An authorized user could delete the vault more easily; backup and soft-delete restrictions may still apply. |
 
 The monitoring module reads Azure's diagnostic categories using a Terraform **data source**. Reading those categories does not create a separate Azure resource.
 
@@ -115,7 +113,7 @@ Source: `foundation/main.tf`, `modules/identity/`, `modules/federated-identity/`
 | Federated credentials for `main`, `dev` and `prod` | Allow matching GitHub OIDC tokens to be exchanged for Azure credentials without a stored client secret. The configured subjects include repository owner/repository IDs. | OIDC login for those subjects fails unless another matching credential exists. |
 | Foundation custom deployer role definition and assignment | Define and grant a set of Azure management actions at the configured scope. | An alternative role must provide the required resource-management permissions. The configured custom actions do **not** include Microsoft Compute write actions, so VM deployment also needs suitable additional permissions. |
 | Conditional Role Based Access Control Administrator assignment | Permits the deployment principal to manage only the configured Virtual Machine Administrator Login and Storage Blob Data Reader role assignments under the condition. `rbac-bootstrap/` manages a resource-group-scoped version. | Terraform may fail with 403 when creating those workload role assignments. The condition is not unrestricted role administration. |
-| Locks Contributor assignment | Allows the deployment principal to manage Azure resource locks at its assigned scope. | Creating or changing the configured management locks can fail with 403. |
+| Locks Contributor assignment | Allows the deployment principal to remove previously managed workload resource locks during migration. | Removing those locks through Terraform can fail with 403. |
 | Subscription monthly budget | Foundation defines a subscription budget, defaulting to 100 in the subscription billing currency. | This configured spending threshold is absent. Its notification is disabled, so it does not currently send a budget alert. |
 | GitHub repository and default `main` branch | Foundation can define the repository and its default branch. The configured default visibility is public. | Source and automation need to be hosted and configured elsewhere. |
 | Vulnerability alerts and branch protection | Foundation enables repository vulnerability alerts and configures signed commits, a pull-request review and the `Terraform checks` status check for `main`. | Those configured repository safeguards would not be enforced. |
@@ -141,7 +139,7 @@ These checks do not prove that a live Azure deployment, quota, permissions or ne
 
 ### 2. Terraform deploy
 
-`.github/workflows/terraform-deploy.yml` runs for relevant pushes to `main` (dev) or manual dispatch (`dev` or `prod`). Manual `action=deploy` runs plan and apply; `action=recover_lock` runs only the separate recovery job.
+`.github/workflows/terraform-deploy.yml` runs for relevant pushes to `main` (dev) or manual dispatch (`dev` or `prod`). Manual `action=deploy` runs plan and apply; `action=plan_replacement` only produces a plan for review.
 
 Before the final plan, the workflow creates or reconciles the resource group, runs the protected permissions workflow, and, when needed, plans and applies the missing diagnostic parents. These narrowly targeted bootstrap plans are reviewed separately; prerequisite plans with updates, replacements or deletions are rejected. The final plan remains untargeted. The deployment identity must already have authority outside a deleted group to create it and grant roles.
 
@@ -162,9 +160,9 @@ Before the final plan, the workflow creates or reconciles the resource group, ru
 
 Plan files can contain sensitive data even when console output hides it. Limit artifact access and do not commit plan or state files.
 
-**Recover state lock job**
+**Terraform state lock recovery workflow**
 
-This job runs only when manually requested on `main`. It validates the selected state, exact lock ID and confirmation that no other Terraform writers exist, waits for the selected environment's configured protection, initializes the selected backend and runs `terraform force-unlock`. It does not deploy. A normal deployment never force-unlocks automatically; a stale lease may require this manual recovery.
+`.github/workflows/terraform-recover-lock.yml` runs only when manually requested on `main`. It validates the selected state, exact lock ID and confirmation that no other Terraform writers exist, waits for the selected environment's configured protection, initializes the selected backend and runs `terraform force-unlock`. It does not deploy. A normal deployment never force-unlocks automatically; a stale lease may require this manual recovery.
 
 ### 3. Terraform workload permissions
 

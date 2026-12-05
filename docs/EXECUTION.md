@@ -61,7 +61,7 @@ Find the highest deleted layer, then run from there downwards.
 Prerequisites: Azure CLI signed in as an Owner (`az login`), Terraform 1.11.x, and `gh` signed in to GitHub.
 
 ### Step 0: Clear blockers from the manual deletion
-- **Locks:** the resource group has a `CanNotDelete` lock (`infrastructure/main.tf`), and so do the Recovery Services Vault and the state storage account. Locks block deletion, so a half-deleted environment still has them. Remove the leftover locks before deleting or recreating.
+- **Locks:** the state storage account retains its `CanNotDelete` lock. Previous deployments may also have workload resource-group and Recovery Services vault locks; the reviewed Terraform plan removes those when their original state is available. If state is missing, reconcile existing locks before teardown.
 - **Key Vault:** it has `purge_protection_enabled = true` and a 90-day retention (`modules/keyvault/main.tf`). After deletion, the name stays reserved. Plan recovery and state reconciliation, or choose a new globally available suffix in `environments/dev/terraform.tfvars` (`storage_account_suffix`, for example `dev003`). The suffix also changes the workload storage account name.
 - **Recovery vault:** if it held backup items, delete or stop protection on those first.
 
@@ -90,7 +90,7 @@ Warning: if the state account was deleted, its state is unavailable. Recover the
 Run **Terraform deploy** for `dev`, reviewing and approving each saved plan. The workflow first creates or reconciles the resource group, then runs the permissions workflow using the separate `rbac-dev.tfstate` key. It manages these roles on the dev resource group:
 - **Contributor**.
 - **Role Based Access Control Administrator**, restricted by a condition to two roles: Virtual Machine Administrator Login and Storage Blob Data Reader.
-- **Locks Contributor**.
+- **Locks Contributor**, retained so Terraform can remove workload locks recorded in older state.
 
 The workflow discovers matching assignments and includes Terraform imports when needed. Review the plan and ensure another Terraform state is not managing them. Discovery fails if a role has multiple matching assignments. Do not run the old local RBAC bootstrap against the same assignments afterwards.
 
@@ -225,9 +225,9 @@ The permissions workflow discovers existing assignments automatically. Review im
 
 Plan and apply wait up to five minutes for a temporary lock. A cancelled or interrupted Terraform process can leave an Azure blob lease behind indefinitely; waiting or rerunning cannot safely remove it. Deleting an Azure resource lock does not release a Terraform state lease.
 
-Before recovery, confirm that **no Terraform process anywhere** is using the selected state. The workflows share a concurrency group, but it does not prevent local or external Terraform runs. Then use **Actions > Terraform deploy > Run workflow**:
+Before recovery, confirm that **no Terraform process anywhere** is using the selected state. The workflows share a concurrency group, but it does not prevent local or external Terraform runs. Then use **Actions > Terraform state lock recovery > Run workflow**:
 
-1. Select `recover_lock`, the affected environment and either `workload` or `permissions` state.
+1. Select the affected environment and either `workload` or `permissions` state.
 2. Enter the exact lock ID from the Terraform error and confirm no other writers.
 3. Approve the protected environment if required. The workflow initializes only the selected backend and uses `terraform force-unlock`; it does not apply infrastructure changes.
 4. Start a fresh run with `deploy` selected, review the plan and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
@@ -276,10 +276,7 @@ For a normal repeat run without deleting the resource group, run **Terraform dep
 | Branch | `main` | Version of the workflow to run |
 | Action | `deploy` | Plans and applies the workload |
 | Environment | `dev` | Targets the dev workload |
-| State to unlock | Leave `workload` | Ignored for deployment |
-| Lock ID | Leave blank | Only for lock recovery |
-| No other writers | Leave unchecked | Only for lock recovery |
 
 After deleting the **entire dev resource group**, restore the backend if needed and run **Terraform deploy**. Review and approve the group, permissions, prerequisite and final plans as applicable. Existing role assignments and diagnostics may be imported; ensure no other state manages them. If Azure authorization has not propagated or any stage fails, resolve the error and start a fresh run.
 
-The `recover_lock` action is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 8.
+The separate **Terraform state lock recovery** workflow is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 8.

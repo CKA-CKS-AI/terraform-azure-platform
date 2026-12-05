@@ -20,24 +20,6 @@ resource "azurerm_resource_group" "this" {
   tags     = local.tags
 }
 
-resource "azurerm_management_lock" "resource_group" {
-  name       = "protect-${azurerm_resource_group.this.name}"
-  scope      = azurerm_resource_group.this.id
-  lock_level = "CanNotDelete"
-  notes      = "Environment resource group is protected from accidental deletion."
-  depends_on = [
-    module.network,
-    module.bastion,
-    module.storage,
-    module.keyvault,
-    module.private_endpoint,
-    module.private_endpoint_keyvault,
-    module.compute,
-    module.monitoring,
-    module.recovery_vault,
-  ]
-}
-
 module "network" {
   source              = "../modules/network"
   name                = local.name_prefix

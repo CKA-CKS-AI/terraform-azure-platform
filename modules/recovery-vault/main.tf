@@ -16,14 +16,6 @@ resource "azurerm_recovery_services_vault" "this" {
   tags = var.tags
 }
 
-resource "azurerm_management_lock" "this" {
-  name       = "protect-${var.name}"
-  scope      = azurerm_recovery_services_vault.this.id
-  lock_level = "CanNotDelete"
-  notes      = "Recovery Services Vault is protected from accidental deletion."
-  depends_on = [azurerm_backup_protected_vm.this]
-}
-
 resource "azurerm_backup_policy_vm" "daily" {
   name                = "${var.name}-daily-policy"
   resource_group_name = var.resource_group_name
