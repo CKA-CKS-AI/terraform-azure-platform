@@ -1,4 +1,4 @@
-name: Terraform bootstrap stage
+name: Terraform testing stage
 
 on:
   workflow_call:
@@ -78,7 +78,7 @@ jobs:
             -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
             -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
             -backend-config="container_name=$AZURE_BACKEND_CONTAINER"
-      - name: Plan bootstrap stage
+      - name: Plan testing stage
         id: plan
         working-directory: infrastructure
         run: |
@@ -163,7 +163,7 @@ jobs:
         with:
           name: terraform-bootstrap-${{ inputs.stage }}-${{ inputs.environment }}-${{ github.sha }}-${{ github.run_attempt }}
           path: infrastructure
-      - name: Apply reviewed bootstrap plan
+      - name: Apply reviewed testing plan
         working-directory: infrastructure
         run: terraform apply -input=false -lock-timeout=5m bootstrap.tfplan
       - name: Restore backend network

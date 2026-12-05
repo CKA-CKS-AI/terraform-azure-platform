@@ -139,7 +139,7 @@ These checks do not prove that a live Azure deployment, quota, permissions or ne
 
 ### 2. Terraform deploy
 
-`.github/workflows/terraform-deploy.yml` runs for relevant pushes to `main` (dev) or manual dispatch (`dev` or `prod`). Manual `action=deploy` runs plan and apply; `action=plan_replacement` only produces a plan for review.
+`.github/workflows/terraform-deploy.yml` runs for relevant pushes to `main` (dev) or manual dispatch (`dev` or `prod`). It creates a plan for review and applies it subject to the selected environment's configured protection.
 
 Before the final plan, the workflow creates or reconciles the resource group, runs the protected permissions workflow, and, when needed, plans and applies the missing diagnostic parents. These narrowly targeted bootstrap plans are reviewed separately; prerequisite plans with updates, replacements or deletions are rejected. The final plan remains untargeted. The deployment identity must already have authority outside a deleted group to create it and grant roles.
 

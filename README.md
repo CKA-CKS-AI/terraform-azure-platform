@@ -10,6 +10,27 @@ Changing the resource prefix requires a reviewed replacement, not an in-place
 rename. Recover the existing state before planning or destroying an existing
 deployment; see the [migration procedure](docs/EXECUTION.md#renaming-an-existing-deployment).
 
+## Why there are scripts
+
+Terraform manages the workload and its permissions. The scripts support setup
+and operations around Terraform:
+
+- `bootstrap-state-backend.sh` creates or repairs the state storage and grants
+  access. It is needed when the backend does not exist yet.
+- `open-backend-network.sh` and `close-backend-network.sh` temporarily let a
+  GitHub runner reach the state account, then attempt to restore its firewall.
+- `terraform-init-with-retry.sh` retries backend initialization when Azure
+  permissions or firewall changes take time to propagate.
+- `validate-contract.ps1` checks environment inputs before planning;
+  `verify-deployment.ps1` checks expected outputs after apply.
+- `destroy-environment.sh` provides a reviewed local Terraform teardown.
+  `remove-state-backend.sh` is for final backend cleanup and deletes state
+  without prompting; back it up first and use it only after workload cleanup.
+
+The workflows run the network, initialization and validation scripts
+automatically. See [the execution guide](docs/EXECUTION.md) for setup and
+recovery; creating a new backend does not restore lost state.
+
 ## Deployed architecture
 
 ```mermaid

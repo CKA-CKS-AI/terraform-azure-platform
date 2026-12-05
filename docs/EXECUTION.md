@@ -12,12 +12,10 @@ storage account and Key Vault names cannot be renamed in place. Recover the
 original workload and permissions state before proceeding. An empty backend
 cannot identify resources left in Azure.
 
-Run **Terraform deploy** with `action=plan_replacement` to review the full
-workload plan without applying it. The plan is an artifact and may contain
-sensitive data. The normal bootstrap stage refuses resource-group replacement;
-it must not be used to delete a populated group. After reviewing the plan,
-back up state and data, then decommission the old workload using its original
-state and a reviewed destroy plan before deploying the renamed resources.
+The deployment bootstrap stage refuses resource-group replacement; it must
+not be used to delete a populated group. Back up state and data, then
+decommission the old workload using its original state and a reviewed destroy
+plan before deploying the renamed resources.
 Resource locks, backup retention and Key Vault recovery can require additional
 manual work. If the original state cannot be recovered, inventory and
 reconcile the surviving resources before taking action.
@@ -230,7 +228,7 @@ Before recovery, confirm that **no Terraform process anywhere** is using the sel
 1. Select the affected environment and either `workload` or `permissions` state.
 2. Enter the exact lock ID from the Terraform error and confirm no other writers.
 3. Approve the protected environment if required. The workflow initializes only the selected backend and uses `terraform force-unlock`; it does not apply infrastructure changes.
-4. Start a fresh run with `deploy` selected, review the plan and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
+4. Start a fresh deployment run, review the plan and approve the apply. If the lease remains, inspect the recovery logs rather than disabling state locking.
 
 Never automatically force-unlock a state or use `-lock=false`: doing so while another process is active can corrupt the state.
 
@@ -274,9 +272,161 @@ For a normal repeat run without deleting the resource group, run **Terraform dep
 | Terraform deploy field | Normal deployment value | Purpose |
 |---|---|---|
 | Branch | `main` | Version of the workflow to run |
-| Action | `deploy` | Plans and applies the workload |
 | Environment | `dev` | Targets the dev workload |
 
 After deleting the **entire dev resource group**, restore the backend if needed and run **Terraform deploy**. Review and approve the group, permissions, prerequisite and final plans as applicable. Existing role assignments and diagnostics may be imported; ensure no other state manages them. If Azure authorization has not propagated or any stage fails, resolve the error and start a fresh run.
 
 The separate **Terraform state lock recovery** workflow is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 8.
+
+## 10. New repo
+
+These steps use Git Bash on Windows and reuse an existing Entra application.
+Create the new GitHub repository and copy the tracked source into it first.
+Do not copy `.git`, `.terraform`, local state, plans, keys or `shared.tfvars`.
+Do not run `foundation/` against the new repository without reviewing its state:
+it can create a repository, backend and identity.
+
+This is a fresh deployment procedure. Confirm the old workload is deleted
+before using an empty backend; otherwise recover its state or reconcile the
+surviving resources first. Key Vault soft delete can still prevent name reuse.
+The deployment uses paid Azure services, including Bastion.
+
+Install Azure CLI, GitHub CLI and Git Bash. Sign in as an Azure user who can
+create backend resources and assign roles, and who can manage the existing
+app's federated credentials. Run each block from the new repository root; stop
+and resolve any errors before continuing.
+
+### 1. Sign in and choose values
+
+Replace all `REPLACE_...` values. The VM group is an existing Entra group used
+for administrator login. The backend storage name must be globally unique,
+3–24 lowercase letters and digits.
+
+```bash
+az login
+gh auth login
+
+REPO="REPLACE_OWNER/REPLACE_NEW_REPO"
+SUBSCRIPTION_ID="REPLACE_SUBSCRIPTION_ID"
+CLIENT_ID="REPLACE_EXISTING_APP_CLIENT_ID"
+VM_GROUP_ID="REPLACE_ENTRA_GROUP_OBJECT_ID"
+
+BACKEND_RG="rg-assign-tfstate"
+BACKEND_STORAGE="REPLACE_GLOBALLY_UNIQUE_STORAGE_NAME"
+BACKEND_CONTAINER="tfstate"
+LOCATION="eastus"
+
+az account set --subscription "$SUBSCRIPTION_ID"
+TENANT_ID="$(az account show --query tenantId -o tsv)"
+PRINCIPAL_ID="$(az ad sp show --id "$CLIENT_ID" --query id -o tsv)"
+gh repo view "$REPO"
+```
+
+Confirm that the repository, subscription and app are the intended targets.
+The app's service principal must already exist in the selected tenant.
+
+### 2. Create the state backend
+
+```bash
+./scripts/bootstrap-state-backend.sh \
+  --subscription-id "$SUBSCRIPTION_ID" \
+  --location "$LOCATION" \
+  --resource-group "$BACKEND_RG" \
+  --storage-account "$BACKEND_STORAGE" \
+  --container "$BACKEND_CONTAINER" \
+  --terraform-client-id "$CLIENT_ID"
+```
+
+The script grants the signed-in user and deployment app Blob Data Contributor
+on the account. It creates an empty backend, not a backup of old state.
+
+### 3. Set repository variables and the public-key secret
+
+```bash
+gh variable set AZURE_CLIENT_ID --body "$CLIENT_ID" -R "$REPO"
+gh variable set AZURE_TENANT_ID --body "$TENANT_ID" -R "$REPO"
+gh variable set AZURE_SUBSCRIPTION_ID --body "$SUBSCRIPTION_ID" -R "$REPO"
+gh variable set AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID --body "$PRINCIPAL_ID" -R "$REPO"
+gh variable set AZURE_VM_LOGIN_GROUP_OBJECT_ID --body "$VM_GROUP_ID" -R "$REPO"
+
+gh variable set AZURE_BACKEND_RG --body "$BACKEND_RG" -R "$REPO"
+gh variable set AZURE_BACKEND_STORAGE --body "$BACKEND_STORAGE" -R "$REPO"
+gh variable set AZURE_BACKEND_CONTAINER --body "$BACKEND_CONTAINER" -R "$REPO"
+gh variable set AZURE_LOCATION --body "$LOCATION" -R "$REPO"
+
+gh variable set AZURE_PROJECT --body "assign" -R "$REPO"
+gh variable set AZURE_OWNER --body "platform-team" -R "$REPO"
+gh variable set AZURE_COST_CENTER --body "assignment" -R "$REPO"
+
+gh secret set AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY \
+  --body "$(cat ~/.ssh/id_ed25519.pub)" -R "$REPO"
+```
+
+Change the public-key path if needed; never upload the private key. The key must
+be a **repository** secret because the plan job cannot read environment-only
+secrets. Create the `dev` and `prod` GitHub environments and configure their
+protection rules and reviewers as appropriate.
+
+### 4. Trust the new repository in Azure
+
+Old federated credentials do not trust a new repository. The following
+creates credentials for `main`, `dev` and `prod` on the existing app. It
+assumes a newly created GitHub.com repository using the default immutable OIDC
+subject format. If the repository or organization customizes OIDC subjects,
+use its actual token subject instead; see
+[GitHub's Azure OIDC guide](https://docs.github.com/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-azure).
+Check existing app credentials first; do not create duplicates.
+
+```bash
+az ad app federated-credential list --id "$CLIENT_ID" -o table
+
+OWNER_ID="$(gh api "repos/$REPO" --jq '.owner.id')"
+REPO_ID="$(gh api "repos/$REPO" --jq '.id')"
+OWNER="${REPO%/*}"
+NAME="${REPO#*/}"
+SUBJECT_PREFIX="repo:${OWNER}@${OWNER_ID}/${NAME}@${REPO_ID}"
+
+for TARGET in main dev prod; do
+  if [ "$TARGET" = main ]; then
+    SUBJECT="${SUBJECT_PREFIX}:ref:refs/heads/main"
+  else
+    SUBJECT="${SUBJECT_PREFIX}:environment:${TARGET}"
+  fi
+
+  FILE="$(mktemp)"
+  printf '{"name":"gh-%s-%s","issuer":"https://token.actions.githubusercontent.com","subject":"%s","audiences":["api://AzureADTokenExchange"]}' \
+    "$REPO_ID" "$TARGET" "$SUBJECT" > "$FILE"
+  if ! az ad app federated-credential create --id "$CLIENT_ID" --parameters "$FILE"; then
+    rm -f "$FILE"
+    echo "Credential creation failed; resolve the error before continuing." >&2
+    break
+  fi
+  rm -f "$FILE"
+done
+```
+
+### 5. Check permissions and deploy
+
+```bash
+az role assignment list --assignee-object-id "$PRINCIPAL_ID" --all -o table
+```
+
+The app needs authority outside the workload group to create it and assign
+roles, and permission to manage the backend firewall. An Azure administrator
+must grant missing permissions; the workflow cannot grant its own initial
+authority. For the existing demo identity, unconditional subscription-scoped
+Contributor and Role Based Access Control Administrator were used; these are
+broader than production least privilege. Wait for role propagation.
+
+Push the source to `main` and run the workflow once setup is complete. A push to
+`main` can itself trigger deployment, so configure the repository first.
+
+```bash
+gh workflow run "Terraform deploy" --ref main -f environment=dev -R "$REPO"
+```
+
+Review each plan and approve the configured environment stages. The workflow
+uses `environments/dev/backend.hcl`, not `environments/foundation/backend.hcl`.
+Choose a new workload storage suffix in `environments/dev/terraform.tfvars`
+if the Storage or Key Vault names are unavailable. This new-repository procedure
+has not been verified end-to-end.
