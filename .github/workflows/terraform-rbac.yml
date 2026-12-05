@@ -1,6 +1,15 @@
 name: Terraform workload permissions
 
 on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      embedded:
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       environment:
@@ -17,7 +26,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: terraform-main
+  group: ${{ inputs.embedded && format('terraform-embedded-{0}', github.run_id) || 'terraform-main' }}
   cancel-in-progress: false
 
 env:
@@ -82,6 +91,7 @@ jobs:
               (.principalId | type) != "string" or (.roleDefinitionId | type) != "string")
             then error("Invalid role assignment response") else . end) as $assignments |
             reduce [
+              {key: "contributor", role: "b24988ac-6180-42a0-ab88-20f7382dd24c"},
               {key: "rbac_administrator", role: "f58310d9-a9f6-439a-9e8d-f62e7b41a168"},
               {key: "locks_contributor", role: "28bf596f-4eb7-45ce-b5bc-6cf482fec137"}
             ][] as $target ({};

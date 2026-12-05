@@ -58,6 +58,10 @@ jobs:
         working-directory: infrastructure
         run: terraform test
 
+      - name: Test virtual network module
+        working-directory: modules/network
+        run: terraform init -backend=false -input=false && terraform test
+
       - name: Test diagnostic discovery
         run: python3 tests/diagnostic-discovery.test.py
 

@@ -19,13 +19,13 @@ variable "resource_group_name" {
 
 variable "existing_role_assignment_ids" {
   type        = map(string)
-  description = "Full Azure IDs of existing role assignments to import, keyed by rbac_administrator or locks_contributor."
+  description = "Full Azure IDs of existing role assignments to import, keyed by contributor, rbac_administrator, or locks_contributor."
   default     = {}
 
   validation {
     condition = alltrue([
       for key, id in var.existing_role_assignment_ids :
-      contains(["rbac_administrator", "locks_contributor"], key) &&
+      contains(["contributor", "rbac_administrator", "locks_contributor"], key) &&
       startswith(lower(id), lower("/subscriptions/${var.subscription_id}/resourceGroups/${var.resource_group_name}/providers/Microsoft.Authorization/roleAssignments/")) &&
       can(regex("/roleAssignments/[0-9a-fA-F-]{36}$", id))
     ])
@@ -38,6 +38,12 @@ module "rbac" {
   subscription_id     = var.subscription_id
   principal_id        = var.principal_id
   resource_group_name = var.resource_group_name
+}
+
+import {
+  for_each = contains(keys(var.existing_role_assignment_ids), "contributor") ? toset(["contributor"]) : toset([])
+  to       = module.rbac.azurerm_role_assignment.contributor
+  id       = var.existing_role_assignment_ids[each.value]
 }
 
 import {

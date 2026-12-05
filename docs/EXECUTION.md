@@ -37,7 +37,7 @@ Find the highest deleted layer, then run from there downwards.
 | The dev resource group (everything in it) | Sections 3 and 4 below. |
 | The state storage account or `stateresourcegroup` | Recover state if possible, recreate the backend if needed, run the backend-only permission step, then the workflow. See the warning about lost state. |
 | The service principal, or its roles | Restore identity and bootstrap permissions, then run the Terraform permissions workflow and workload workflow. |
-| Everything | Run steps 1 to 5 in section 3, in order. |
+| Everything | Run steps 0 to 3 in section 3, in order. |
 
 ## 3. Full rebuild, in order
 
@@ -69,27 +69,23 @@ Warning: if the state account was deleted, its state is unavailable. Recover the
 - Make sure the GitHub repository variables point at the current client ID (`AZURE_CLIENT_ID`) and backend (`AZURE_BACKEND_RG`, `AZURE_BACKEND_STORAGE`, `AZURE_BACKEND_CONTAINER`).
 - An administrator must grant the deployment principal access to the state backend and sufficient permission to manage the target role assignments. The permissions pipeline cannot grant itself those initial rights. Set `AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID` to the principal object ID and wait for Azure RBAC propagation.
 
-### Step 3: First workflow run (creates the resource group)
-Run the workflow for `dev`. It creates the resource group, network, Bastion, storage, Key Vault and the other resources.
-
-**It may fail with 403 on role assignments or locks.** The pipeline's resource-group-scoped roles were deleted with the group. Confirm the group was actually created; a failure earlier in the workflow may have a different cause and must be fixed first. See section 6.
-
-### Step 4: Permissions (needs the resource group to exist now)
-Start the **Terraform workload permissions** workflow for `dev` and review and approve its Terraform plan. The workflow uses a separate `rbac-dev.tfstate` key and manages two roles on the dev resource group:
+### Step 3: Run the deployment
+Run **Terraform deploy** for `dev`, reviewing and approving each saved plan. The workflow first creates or reconciles the resource group, then runs the permissions workflow using the separate `rbac-dev.tfstate` key. It manages these roles on the dev resource group:
+- **Contributor**.
 - **Role Based Access Control Administrator**, restricted by a condition to two roles: Virtual Machine Administrator Login and Storage Blob Data Reader.
 - **Locks Contributor**.
 
-The workflow discovers matching assignments on the resource group and includes imports when needed. Review the plan and ensure another Terraform state is not managing those assignments. Discovery fails if a role has multiple matching assignments. Do not run the old local RBAC bootstrap against the same assignments afterwards. Wait about 5 to 10 minutes for Azure to propagate newly created roles.
+The workflow discovers matching assignments and includes Terraform imports when needed. Review the plan and ensure another Terraform state is not managing them. Discovery fails if a role has multiple matching assignments. Do not run the old local RBAC bootstrap against the same assignments afterwards.
 
-### Step 5: Second workflow run (completes the build)
-Run a fresh workload workflow. It discovers the configured diagnostic settings already present in Azure, and Terraform plans imports for those not yet tracked. Review the imports and other changes before approval; do not import a setting managed by another Terraform state.
-
-Repeat plans reconcile managed resources. Discovery fails the plan if Azure cannot be queried, rather than assuming an inaccessible setting is absent.
+If a diagnostic target is missing, a reviewed prerequisite plan creates the storage account, vault, VM and required dependencies first. The final plan then discovers the four configured diagnostic settings and includes Terraform imports if they exist. Review those imports and all changes before approval. Azure RBAC propagation can still delay access; a failed stage must be investigated and retried with a fresh run.
 
 ## 4. What the workflow does, step by step
 
 ```text
-plan job
+group bootstrap       plan and, if needed, approve and apply the resource group
+permissions           review and approve the resource-group RBAC plan
+prerequisites         plan and, if a diagnostic parent is missing, approve its creation
+final plan job
   1. Azure login with OIDC (no stored secret)
   2. open-backend-network.sh         temporarily allows this runner's IP on the state firewall
   3. terraform-init-with-retry.sh    init, retrying while access propagates
@@ -119,7 +115,8 @@ apply job (waits for GitHub Environment approval)
 
 ## 6. Known limitations (be upfront about these)
 
-- **Two-pass rebuild:** the workload resource group must exist before the permissions workflow can manage its scoped roles. A separately authorized administrator must bootstrap its role-assignment permissions before that workflow can grant them.
+- **Bootstrap authority:** group-scoped roles disappear with the group. An administrator must grant the deployment identity authority outside that group to create it and assign roles. The same identity is used for bootstrap and workload deployment here; this is not privilege separation.
+- **Targeted bootstrap:** the workflow uses narrowly targeted Terraform plans only for the group and missing diagnostic parents. Prerequisite plans that include updates, replacements or deletions are rejected; reconcile those separately. A final untargeted plan is always reviewed before apply.
 - **Firewall toggle:** opening the state firewall to a runner IP for a job is a compromise. The target design is a self-hosted runner in a VNet with a Blob private endpoint, which removes the toggle.
 - **Contributor at subscription scope** is broader than ideal. It is the first thing to narrow for production.
 - **State ownership:** permissions use a separate remote state key. Import existing assignments from the legacy local bootstrap and stop using the legacy state for them; never manage the same assignment from both states.
@@ -194,7 +191,7 @@ An Azure administrator must ensure the app has Storage Blob Data Contributor on 
 
 For the approved GitHub-hosted demo tradeoff, set repository variable `AZURE_BACKEND_NETWORK_MODE` to `demo-open`. This temporarily allows all public IPs at the backend firewall during the job; Azure authentication still applies. The workflow attempts to restore the prior settings, but an interrupted runner may leave them open. Do not use this mode for production. Omit the variable for restricted IP mode, which may not work for runners in the storage account's Azure region.
 
-### 4. Start the first deployment
+### 4. Start the deployment
 
 ```cmd
 gh workflow run terraform-deploy.yml --ref main -f environment=dev
@@ -207,39 +204,13 @@ Copy the new run ID from the list, then watch it:
 gh run watch REPLACE_RUN_ID --exit-status
 ```
 
-Review the plan and approve the `dev` environment in GitHub if approval is required. If the run fails, inspect its logs. A missing resource-group-scoped role can cause a 403; only proceed once the dev resource group exists:
+Review each plan and approve the `dev` environment when required. The same run reconciles the group, permissions and missing diagnostic parents before planning the full workload. If a stage fails, inspect its logs and start a fresh run after resolving the cause.
 
-```cmd
-az group show --name "%DEV_RG%" --output table
-```
-
-If the group was not created, fix the earlier failure first. In particular, the pipeline identity needs permission at subscription scope to create the group; the permissions workflow cannot provide that permission.
-
-### 5. Restore the dev resource-group permissions
+### 5. Bootstrap authority
 
 The workflow uses the same deployment identity to grant the resource-group roles. It cannot grant itself that authority from Contributor alone. For this demo, an administrator granted that identity an **unconditional subscription-scoped Role Based Access Control Administrator** role outside Terraform. It survives deletion of the workload resource group and allows the workflow to recreate the group-scoped assignments, but it can also grant powerful roles across the subscription. Protect the identity and GitHub environments; for production, use a separate, tightly controlled permissions identity. If the subscription-level grant is removed, an administrator must re-establish appropriate authority before this workflow can succeed.
 
-Start the Terraform permissions workflow:
-
-```cmd
-gh workflow run terraform-rbac.yml --ref main -f environment=dev
-```
-
-The workflow discovers existing assignments automatically. Review the imports and any role changes, ensuring no other state manages those assignments. Approve both protected jobs if required. Wait for Azure RBAC propagation, typically 5–10 minutes. Do not run the legacy local bootstrap for these assignments after importing them into the new state.
-
-### 6. Start a fresh deployment
-
-Dispatch a **new** run to create a fresh plan from the partial state; do not rerun only the old apply. The plan automatically discovers the configured diagnostic settings and includes any required imports. Review the plan and verify the settings are not managed by another state before approval. Plan artifacts are scoped to a workflow attempt, so a failed-job-only rerun cannot reuse a plan from an earlier attempt.
-
-Dispatch from CMD:
-
-```cmd
-gh workflow run terraform-deploy.yml --ref main -f environment=dev
-gh run list --workflow terraform-deploy.yml --branch main --limit 5
-gh run watch REPLACE_NEW_RUN_ID --exit-status
-```
-
-Approve the new `dev` apply if required. A successful run verifies outputs and uploads the `deployment-outputs-dev` artifact. The firewall, init, validation and verification scripts run inside the workflow; diagnostic imports are Terraform configuration. The destroy and backend removal scripts are for teardown, not rebuilding.
+The permissions workflow discovers existing assignments automatically. Review imports and role changes, ensure no other state manages them, and do not run the legacy local bootstrap after importing them into the permissions state. Role propagation may still take several minutes.
 
 ## 9. Recover a stale Terraform state lock
 
@@ -300,12 +271,6 @@ For a normal repeat run without deleting the resource group, run **Terraform dep
 | Lock ID | Leave blank | Only for lock recovery |
 | No other writers | Leave unchecked | Only for lock recovery |
 
-After deleting the **entire dev resource group**, use this order once the backend is available:
-
-1. Run **Terraform deploy** with the values above. Review its plan and approve apply. It creates the dev resource group, but may fail later if its resource-group-scoped permissions were deleted.
-2. Confirm `rg-opella-dev-eastus-001` exists. Run **Terraform workload permissions** on branch `main`, selecting environment `dev`. Review its plan and approve its protected jobs. An administrator must first grant the deployment identity authority to manage role assignments if it lacks that authority.
-3. Wait for any new Azure roles to propagate, typically 5–10 minutes. Start a **fresh Terraform deploy** with the same values and review its plan.
-
-If the first deployment fails before creating the resource group, resolve that failure before starting the permissions workflow. Existing role assignments and diagnostics are discovered for Terraform imports; review the plan and ensure no other Terraform state manages them.
+After deleting the **entire dev resource group**, restore the backend if needed and run **Terraform deploy**. Review and approve the group, permissions, prerequisite and final plans as applicable. Existing role assignments and diagnostics may be imported; ensure no other state manages them. If Azure authorization has not propagated or any stage fails, resolve the error and start a fresh run.
 
 The `recover_lock` action is **not** part of the normal rebuild. Use it only for a confirmed stale lock, with the appropriate state, the exact reported lock ID, and the no-other-writers confirmation; see section 9.

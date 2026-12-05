@@ -15,6 +15,7 @@ PRINCIPAL = "00000000-0000-0000-0000-000000000002"
 GROUP = "rg-opella-dev-eastus-001"
 SCOPE = f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{GROUP}"
 ROLES = {
+    "contributor": "b24988ac-6180-42a0-ab88-20f7382dd24c",
     "rbac_administrator": "f58310d9-a9f6-439a-9e8d-f62e7b41a168",
     "locks_contributor": "28bf596f-4eb7-45ce-b5bc-6cf482fec137",
 }
@@ -69,14 +70,15 @@ class RoleDiscoveryTests(unittest.TestCase):
             return result, github_env.read_text(encoding="utf-8")
 
     def test_scoped_assignments_are_selected(self):
+        contributor = assignment("contributor", "00000000-0000-0000-0000-000000000014")
         admin = assignment("rbac_administrator", "00000000-0000-0000-0000-000000000010")
         locks = assignment("locks_contributor", "00000000-0000-0000-0000-000000000011")
         inherited = assignment("locks_contributor", "00000000-0000-0000-0000-000000000012", scope=f"/subscriptions/{SUBSCRIPTION}")
         other_principal = assignment("locks_contributor", "00000000-0000-0000-0000-000000000013", principal="someone-else")
-        result, output = self.run_discovery([admin, locks, inherited, other_principal])
+        result, output = self.run_discovery([admin, locks, contributor, inherited, other_principal])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(output.strip().split("=", 1)[1]), {
-            "rbac_administrator": admin["id"], "locks_contributor": locks["id"]
+            "contributor": contributor["id"], "rbac_administrator": admin["id"], "locks_contributor": locks["id"]
         })
 
     def test_no_assignments_produces_empty_map(self):

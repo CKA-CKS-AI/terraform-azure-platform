@@ -44,6 +44,13 @@ locals {
   assignable_role_ids = [for r in data.azurerm_role_definition.assignable : basename(r.role_definition_id)]
 }
 
+resource "azurerm_role_assignment" "contributor" {
+  scope                = data.azurerm_resource_group.target.id
+  role_definition_name = "Contributor"
+  principal_id         = var.principal_id
+  principal_type       = "ServicePrincipal"
+}
+
 resource "azurerm_role_assignment" "rbac_administrator" {
   scope                = data.azurerm_resource_group.target.id
   role_definition_name = "Role Based Access Control Administrator"

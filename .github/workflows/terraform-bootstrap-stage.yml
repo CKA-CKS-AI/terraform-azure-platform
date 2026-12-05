@@ -1,0 +1,171 @@
+name: Terraform bootstrap stage
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+      stage:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TF_IN_AUTOMATION: true
+  TF_INPUT: false
+  ARM_USE_OIDC: true
+  ARM_USE_AZUREAD: true
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_subscription_id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  TF_VAR_tenant_id: ${{ vars.AZURE_TENANT_ID }}
+  TF_VAR_location: ${{ vars.AZURE_LOCATION }}
+  TF_VAR_project: ${{ vars.AZURE_PROJECT }}
+  TF_VAR_owner: ${{ vars.AZURE_OWNER }}
+  TF_VAR_cost_center: ${{ vars.AZURE_COST_CENTER }}
+  TF_VAR_vm_login_group_object_id: ${{ vars.AZURE_VM_LOGIN_GROUP_OBJECT_ID }}
+  AZURE_BACKEND_RG: ${{ vars.AZURE_BACKEND_RG }}
+  AZURE_BACKEND_STORAGE: ${{ vars.AZURE_BACKEND_STORAGE }}
+  AZURE_BACKEND_CONTAINER: ${{ vars.AZURE_BACKEND_CONTAINER }}
+  AZURE_BACKEND_NETWORK_MODE: ${{ vars.AZURE_BACKEND_NETWORK_MODE }}
+  ENVIRONMENT: ${{ inputs.environment }}
+  STAGE: ${{ inputs.stage }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.plan.outputs.required }}
+    env:
+      TF_VAR_bootstrap_ssh_public_key: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate inputs and bootstrap key
+        run: |
+          set -euo pipefail
+          [[ "$ENVIRONMENT" == dev || "$ENVIRONMENT" == prod ]]
+          [[ "$STAGE" == group || "$STAGE" == prerequisites ]]
+          if [[ -z "${TF_VAR_bootstrap_ssh_public_key//[[:space:]]/}" ]]; then
+            echo "::error::Set the repository secret AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY."
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/bootstrap-stage-key.pub"
+          trap 'rm -f "$key_file"' EXIT
+          printf '%s\n' "$TF_VAR_bootstrap_ssh_public_key" > "$key_file"
+          ssh-keygen -l -f "$key_file"
+          pwsh scripts/validate-contract.ps1 -Environment "$ENVIRONMENT"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Open backend access
+        run: bash scripts/open-backend-network.sh
+      - name: Initialize Terraform
+        working-directory: infrastructure
+        run: |
+          bash ../scripts/terraform-init-with-retry.sh \
+            -backend-config="../environments/$ENVIRONMENT/backend.hcl" \
+            -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
+            -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
+            -backend-config="container_name=$AZURE_BACKEND_CONTAINER"
+      - name: Plan bootstrap stage
+        id: plan
+        working-directory: infrastructure
+        run: |
+          set -euo pipefail
+          if [[ "$STAGE" == group ]]; then
+            targets=(-target=azurerm_resource_group.this)
+          else
+            targets=(-target=module.storage -target=module.keyvault -target=module.compute)
+          fi
+          terraform plan -input=false -lock-timeout=5m \
+            -var-file="../environments/$ENVIRONMENT/terraform.tfvars" \
+            "${targets[@]}" -out=bootstrap.tfplan
+          trap 'rm -f "$RUNNER_TEMP/bootstrap-plan.json"' EXIT
+          terraform show -json bootstrap.tfplan > "$RUNNER_TEMP/bootstrap-plan.json"
+          if [[ "$STAGE" == group ]]; then
+            jq -e 'all(.resource_changes[]?; (.change.actions | index("delete") | not))' \
+              "$RUNNER_TEMP/bootstrap-plan.json" >/dev/null || {
+                echo "::error::Group bootstrap would delete or replace a resource."
+                exit 1
+              }
+            filter='any(.resource_changes[]?; .change.actions != ["no-op"] or .change.importing != null)'
+          else
+            filter='any(.resource_changes[]?;
+              (.address == "module.storage.azurerm_storage_account.this" or
+               .address == "module.keyvault.azurerm_key_vault.this" or
+               .address == "module.compute.azurerm_linux_virtual_machine.this") and
+              (.change.actions | index("create") != null))'
+          fi
+          if jq -e "$filter" "$RUNNER_TEMP/bootstrap-plan.json" >/dev/null; then
+            if [[ "$STAGE" == prerequisites ]]; then
+              jq -e 'all(.resource_changes[]?; .change.actions == ["create"] or .change.actions == ["no-op"] or .change.actions == ["read"])' \
+                "$RUNNER_TEMP/bootstrap-plan.json" >/dev/null || {
+                  echo "::error::Prerequisite bootstrap contains changes other than creation. Reconcile them before retrying."
+                  exit 1
+                }
+            fi
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            terraform show -no-color bootstrap.tfplan > bootstrap.tfplan.txt
+          else
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ steps.plan.outputs.required == 'true' }}
+        with:
+          name: terraform-bootstrap-${{ inputs.stage }}-${{ inputs.environment }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            infrastructure/bootstrap.tfplan
+            infrastructure/bootstrap.tfplan.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Restore backend network
+        if: always()
+        run: bash scripts/close-backend-network.sh
+
+  apply:
+    needs: plan
+    if: ${{ needs.plan.outputs.required == 'true' }}
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ env.ARM_CLIENT_ID }}
+          tenant-id: ${{ env.ARM_TENANT_ID }}
+          subscription-id: ${{ env.ARM_SUBSCRIPTION_ID }}
+      - name: Open backend access
+        run: bash scripts/open-backend-network.sh
+      - name: Initialize Terraform
+        working-directory: infrastructure
+        run: |
+          bash ../scripts/terraform-init-with-retry.sh \
+            -backend-config="../environments/$ENVIRONMENT/backend.hcl" \
+            -backend-config="resource_group_name=$AZURE_BACKEND_RG" \
+            -backend-config="storage_account_name=$AZURE_BACKEND_STORAGE" \
+            -backend-config="container_name=$AZURE_BACKEND_CONTAINER"
+      - uses: actions/download-artifact@v4
+        with:
+          name: terraform-bootstrap-${{ inputs.stage }}-${{ inputs.environment }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: infrastructure
+      - name: Apply reviewed bootstrap plan
+        working-directory: infrastructure
+        run: terraform apply -input=false -lock-timeout=5m bootstrap.tfplan
+      - name: Restore backend network
+        if: always()
+        run: bash scripts/close-backend-network.sh

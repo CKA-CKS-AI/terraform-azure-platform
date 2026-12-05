@@ -143,6 +143,8 @@ These checks do not prove that a live Azure deployment, quota, permissions or ne
 
 `.github/workflows/terraform-deploy.yml` runs for relevant pushes to `main` (dev) or manual dispatch (`dev` or `prod`). Manual `action=deploy` runs plan and apply; `action=recover_lock` runs only the separate recovery job.
 
+Before the final plan, the workflow creates or reconciles the resource group, runs the protected permissions workflow, and, when needed, plans and applies the missing diagnostic parents. These narrowly targeted bootstrap plans are reviewed separately; prerequisite plans with updates, replacements or deletions are rejected. The final plan remains untargeted. The deployment identity must already have authority outside a deleted group to create it and grant roles.
+
 **Plan job**
 
 1. Checks out the commit, validates the repository SSH public-key secret, installs Terraform 1.11.4, and logs in to Azure through OIDC.
@@ -166,10 +168,10 @@ This job runs only when manually requested on `main`. It validates the selected 
 
 ### 3. Terraform workload permissions
 
-`.github/workflows/terraform-rbac.yml` is manually dispatched on `main` for `dev` or `prod`, after the workload resource group exists.
+`.github/workflows/terraform-rbac.yml` runs as part of deployment after the group exists, or can be manually dispatched on `main` for `dev` or `prod`.
 
 1. The **plan** job targets the selected protected environment, checks out code, installs Terraform and logs in with OIDC. It opens backend access and initializes `rbac-<environment>.tfstate`.
-2. Azure CLI looks for the two expected role assignments for the deployment principal at the **exact resource-group scope**. Multiple matching assignments for the same role cause discovery to fail rather than choosing one.
+2. Azure CLI looks for the three expected role assignments for the deployment principal at the **exact resource-group scope**. Multiple matching assignments for the same role cause discovery to fail rather than choosing one.
 3. Terraform validates, creates and renders a saved permissions plan, and uploads it for seven days. Cleanup attempts to restore the backend network settings.
 4. After the plan succeeds, the **apply** job targets the same environment, initializes the backend, downloads the same-attempt plan and applies it. Both jobs are subject to configured environment protection rules.
 
@@ -201,8 +203,8 @@ The diagnostic import ID combines the target resource ID and setting name with `
 
 ### Automatic role-assignment imports
 
-The permissions plan discovers only the deployment service principal's **Role Based Access Control Administrator** and **Locks Contributor** assignments at the exact workload resource-group scope. `rbac-pipeline/main.tf` maps matching IDs to `module.rbac` import blocks. Inherited assignments are not imported as resource-group assignments. If matching assignments are ambiguous or discovery is unauthorized, the plan job fails for investigation.
+The permissions plan discovers only the deployment service principal's **Contributor**, **Role Based Access Control Administrator**, and **Locks Contributor** assignments at the exact workload resource-group scope. `rbac-pipeline/main.tf` maps matching IDs to `module.rbac` import blocks. Inherited assignments are not imported as resource-group assignments. If matching assignments are ambiguous or discovery is unauthorized, the plan job fails for investigation.
 
 ### Other existing resources
 
-The automatic discovery above covers only those four diagnostic settings and two role assignments. Existing VMs, networks, storage accounts, vaults, locks and other resources are **not** automatically imported. If state is lost while resources remain, recover the original state or deliberately reconcile and import all surviving resources before applying. For a full rebuild and lock recovery, follow [EXECUTION.md](EXECUTION.md).
+The automatic discovery above covers only those four diagnostic settings and three role assignments. Existing resource groups, VMs, networks, storage accounts, vaults, locks and other resources are **not** automatically imported. If state is lost while resources remain, recover the original state or deliberately reconcile and import all surviving resources before applying. For a full rebuild and lock recovery, follow [EXECUTION.md](EXECUTION.md).

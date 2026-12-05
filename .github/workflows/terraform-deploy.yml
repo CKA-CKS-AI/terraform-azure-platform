@@ -6,6 +6,10 @@ on:
       - main
     paths:
       - .github/workflows/terraform-deploy.yml
+      - .github/workflows/terraform-bootstrap-stage.yml
+      - .github/workflows/terraform-rbac.yml
+      - rbac-bootstrap/**
+      - rbac-pipeline/**
       - infrastructure/**
       - modules/bastion/**
       - modules/compute/**
@@ -83,9 +87,33 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  bootstrap_group:
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy') }}
+    uses: ./.github/workflows/terraform-bootstrap-stage.yml
+    with:
+      environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+      stage: group
+    secrets: inherit
+
+  bootstrap_permissions:
+    needs: bootstrap_group
+    uses: ./.github/workflows/terraform-rbac.yml
+    with:
+      environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+      embedded: true
+    secrets: inherit
+
+  bootstrap_prerequisites:
+    needs: bootstrap_permissions
+    uses: ./.github/workflows/terraform-bootstrap-stage.yml
+    with:
+      environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'dev' }}
+      stage: prerequisites
+    secrets: inherit
+
   plan:
     name: Plan ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || 'dev' }}
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy') }}
+    needs: bootstrap_prerequisites
     runs-on: ubuntu-latest
     env:
       TF_VAR_bootstrap_ssh_public_key: ${{ secrets.AZURE_VM_BOOTSTRAP_SSH_PUBLIC_KEY }}
