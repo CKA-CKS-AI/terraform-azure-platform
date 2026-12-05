@@ -64,6 +64,11 @@ jobs:
       - name: Test role assignment discovery
         run: python3 tests/role-discovery.test.py
 
+      - name: Test backend bootstrap and network scripts
+        run: |
+          bash tests/bootstrap-state-backend.test.sh
+          bash tests/open-backend-network.test.sh
+
       - name: Install TFLint
         uses: terraform-linters/setup-tflint@v4
 

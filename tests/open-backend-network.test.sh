@@ -40,6 +40,10 @@ cat >"$tmp/timeout" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$TEST_CALLS"
 if [[ "${PROBE_TIMEOUT:-false}" == "true" ]]; then exit 124; fi
+if [[ "${PROBE_DENIED:-false}" == "true" ]]; then
+  echo "Authorization denied" >&2
+  exit 1
+fi
 exit 0
 EOF
 chmod +x "$tmp/az" "$tmp/curl" "$tmp/python3" "$tmp/timeout" "$tmp/sleep"
@@ -66,5 +70,13 @@ if output="$(PROBE_TIMEOUT=true bash "$root/scripts/open-backend-network.sh" 2>&
 fi
 [[ "$(wc -l <"$TEST_CALLS")" -eq 15 ]]
 grep -Fq 'final Azure Storage probe timed out' <<<"$output"
+
+rm -f "$RUNNER_TEMP/terraform-backend-network-1-1.state"
+if output="$(PROBE_DENIED=true bash "$root/scripts/open-backend-network.sh" 2>&1)"; then
+  echo "Denied probes must fail." >&2
+  exit 1
+fi
+grep -Fq 'Authorization denied' <<<"$output"
+grep -Fq "Storage Blob Data Contributor assignment" <<<"$output"
 
 echo "Backend network probe tests passed."

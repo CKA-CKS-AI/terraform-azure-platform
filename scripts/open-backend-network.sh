@@ -156,6 +156,7 @@ for attempt in {1..15}; do
     else
       printf '%s\n' "$probe_error" >&2
     fi
+    echo "Check the identity's Storage Blob Data Contributor assignment, Azure RBAC propagation, and the storage firewall; a 403 can have more than one cause." >&2
     exit 1
   fi
 

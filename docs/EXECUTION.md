@@ -48,14 +48,16 @@ Prerequisites: Azure CLI signed in as an Owner (`az login`), Terraform 1.11.x, a
 - **Key Vault:** it has `purge_protection_enabled = true` and a 90-day retention (`modules/keyvault/main.tf`). After deletion, the name stays reserved. Plan recovery and state reconciliation, or choose a new globally available suffix in `environments/dev/terraform.tfvars` (`storage_account_suffix`, for example `dev003`). The suffix also changes the workload storage account name.
 - **Recovery vault:** if it held backup items, delete or stop protection on those first.
 
-### Step 1: State backend (only if the state account is gone)
+### Step 1: State backend (if missing or its permissions need repair)
 ```bash
 az login
-bash scripts/bootstrap-state-backend.sh --terraform-principal-id <service-principal-object-id>
+bash scripts/bootstrap-state-backend.sh --terraform-client-id <AZURE_CLIENT_ID>
 ```
 - Creates the resource group and storage account with TLS 1.2, no public blob access and no shared-key access.
 - Turns on blob versioning and soft delete (30 days), so a bad write can be recovered.
-- Opens the firewall to your IP only, grants you and the pipeline identity Storage Blob Data Contributor, creates the state container, and adds a delete lock.
+- Enables the public endpoint with default-deny firewall rules, adds your IP without removing existing rules, grants you and the pipeline identity Storage Blob Data Contributor, creates the state container, and adds a delete lock.
+- Resolves the client ID to its service principal in the signed-in tenant. Role assignment requires an administrator with `Microsoft.Authorization/roleAssignments/write` at the storage account scope.
+- The container creation verifies the signed-in user's access, not the GitHub identity's access. Allow time for role propagation, then verify using the GitHub workflow.
 - Safe to re-run. It checks what exists first.
 
 Warning: if the state account was deleted, its state is unavailable. Recover the deleted account or restore state from a backup if possible; blob soft delete alone does not recreate a deleted storage account. A newly created empty backend does not restore state. Reconcile or import any surviving Azure resources before applying.
@@ -176,13 +178,15 @@ If the identity lookup fails, stop and restore the identity and its GitHub OIDC 
 
 If the backend storage account was deleted, first recover the account/state or restore a state backup if possible. If no state can be recovered, an empty backend is appropriate only after checking for surviving resources and planning their import/reconciliation. Also check for remaining locks and soft-deleted Key Vaults as described in step 0. If choosing a new Key Vault suffix, update `environments/dev/terraform.tfvars` and make that change available on `main` before dispatching the workflow.
 
-If the backend is already present and accessible, **skip this script**. Otherwise, run:
+If the backend and both identities' access are already working, skip this script. If the account is missing or the pipeline's blob access needs repair, run:
 
 ```cmd
-"C:\Program Files\Git\bin\bash.exe" scripts/bootstrap-state-backend.sh --subscription-id "%SUBSCRIPTION_ID%" --location "%LOCATION%" --resource-group "%BACKEND_RG%" --storage-account "%BACKEND_STORAGE%" --container "%BACKEND_CONTAINER%" --terraform-principal-id "%PRINCIPAL_ID%"
+"C:\Program Files\Git\bin\bash.exe" scripts/bootstrap-state-backend.sh --subscription-id "%SUBSCRIPTION_ID%" --location "%LOCATION%" --resource-group "%BACKEND_RG%" --storage-account "%BACKEND_STORAGE%" --container "%BACKEND_CONTAINER%" --terraform-client-id "%CLIENT_ID%"
 ```
 
 Use your Git Bash path if installed elsewhere. This creates or reconciles the backend and grants blob access; it does **not** recreate a lost state file. Keep the GitHub backend variables consistent with the account and container used here.
+
+The bootstrap requires the GitHub client ID or the service principal's **object ID** by default so it cannot silently create a backend that only the local user can access. `--local-only` is an explicit opt-out for a backend not used by GitHub Actions. If the state account or its resource group is deleted, the account-scoped Blob Data Contributor assignment is also deleted; rerun bootstrap with the current `AZURE_CLIENT_ID` after recreating it. The script enables the public endpoint with default-deny rules, preserving existing IP rules; review those rules before using it on an existing account. A recreated backend does not restore lost state.
 
 ### 3. Prepare the pipeline identity and backend
 
@@ -265,19 +269,19 @@ if ($LASTEXITCODE -ne 0) { throw "Azure login failed" }
 az account set --subscription 47ec0b7d-108b-4f6e-bf10-2f3334ccf901
 if ($LASTEXITCODE -ne 0) { throw "Could not select the subscription" }
 
-$principal = gh variable get AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID -R CKA-CKS-AI/terraform-azure-platform
-if ($LASTEXITCODE -ne 0 -or -not $principal) { throw "Terraform principal ID not found" }
-& "C:\Program Files\Git\bin\bash.exe" (Resolve-Path ".\scripts\bootstrap-state-backend.sh").Path --terraform-principal-id $principal
+$client = gh variable get AZURE_CLIENT_ID -R CKA-CKS-AI/terraform-azure-platform
+if ($LASTEXITCODE -ne 0 -or -not $client) { throw "GitHub deployment client ID not found" }
+& "C:\Program Files\Git\bin\bash.exe" (Resolve-Path ".\scripts\bootstrap-state-backend.sh").Path --terraform-client-id $client
 if ($LASTEXITCODE -ne 0) { throw "Backend bootstrap failed" }
 ```
 
 Alternatively, after signing in with `az login`, run this from the repository root in **Git Bash**. Do not paste the PowerShell commands above into Git Bash:
 
 ```bash
-if principal="$(gh variable get AZURE_TERRAFORM_PRINCIPAL_OBJECT_ID -R CKA-CKS-AI/terraform-azure-platform)" && [ -n "$principal" ]; then
-  bash scripts/bootstrap-state-backend.sh --terraform-principal-id "$principal"
+if client="$(gh variable get AZURE_CLIENT_ID -R CKA-CKS-AI/terraform-azure-platform)" && [ -n "$client" ]; then
+  bash scripts/bootstrap-state-backend.sh --terraform-client-id "$client"
 else
-  echo "Could not read the Terraform principal ID from GitHub." >&2
+  echo "Could not read the GitHub deployment client ID." >&2
 fi
 ```
 

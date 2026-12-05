@@ -15,12 +15,14 @@ Usage:
     [--allowed-ip <public-ipv4-address>] \
     [--owner <owner>] \
     [--cost-center <cost-center>] \
-    [--terraform-principal-id <service-principal-object-id>] \
+    (--terraform-client-id <application-client-id> | --terraform-principal-id <service-principal-object-id> | --local-only) \
     [--skip-lock]
 
 The script requires an interactive Azure CLI sign-in. It grants the signed-in user
-Storage Blob Data Contributor. Pass --terraform-principal-id to grant the GitHub
-OIDC service principal the same backend data-plane permission.
+Storage Blob Data Contributor. Pass the GitHub AZURE_CLIENT_ID as
+--terraform-client-id, or its service principal object ID as
+--terraform-principal-id, to grant the pipeline the same permission. Use
+--local-only only for a backend that will not be used by GitHub workflows.
 
 The checked-in defaults target the current local test backend. The script detects the
 caller public IP automatically when --allowed-ip is omitted and curl is available.
@@ -51,7 +53,9 @@ ALLOWED_IP="${ALLOWED_IP:-}"
 OWNER="platform-team@contoso.com"
 COST_CENTER="CC0000"
 TERRAFORM_PRINCIPAL_ID="${TERRAFORM_PRINCIPAL_ID:-}"
+TERRAFORM_CLIENT_ID=""
 CREATE_LOCK=true
+LOCAL_ONLY=false
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -64,6 +68,8 @@ while [[ $# -gt 0 ]]; do
     --owner) OWNER="${2:-}"; shift 2 ;;
     --cost-center) COST_CENTER="${2:-}"; shift 2 ;;
     --terraform-principal-id) TERRAFORM_PRINCIPAL_ID="${2:-}"; shift 2 ;;
+    --terraform-client-id) TERRAFORM_CLIENT_ID="${2:-}"; shift 2 ;;
+    --local-only) LOCAL_ONLY=true; shift ;;
     --skip-lock) CREATE_LOCK=false; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
@@ -75,6 +81,20 @@ require_value "--location" "$LOCATION"
 require_value "--resource-group" "$RESOURCE_GROUP"
 require_value "--storage-account" "$STORAGE_ACCOUNT"
 require_value "--container" "$CONTAINER"
+
+if [[ -n "$TERRAFORM_CLIENT_ID" && -n "$TERRAFORM_PRINCIPAL_ID" ]] || \
+   [[ "$LOCAL_ONLY" == true && ( -n "$TERRAFORM_PRINCIPAL_ID" || -n "$TERRAFORM_CLIENT_ID" ) ]]; then
+  echo "Use only one of --local-only, --terraform-client-id, or --terraform-principal-id." >&2
+  exit 2
+fi
+if [[ "$LOCAL_ONLY" == false ]]; then
+  identity_id="${TERRAFORM_CLIENT_ID:-$TERRAFORM_PRINCIPAL_ID}"
+  require_value "--terraform-client-id or --terraform-principal-id, or --local-only" "$identity_id"
+  if [[ ! "$identity_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+    echo "The Terraform client ID or service principal object ID must be in UUID format." >&2
+    exit 2
+  fi
+fi
 
 if ! command -v az >/dev/null 2>&1; then
   echo "Azure CLI is required. Install it and sign in with 'az login'." >&2
@@ -108,6 +128,22 @@ if [[ "$ALLOWED_IP" == */* ]]; then
 fi
 
 az account set --subscription "$SUBSCRIPTION_ID"
+
+if [[ "$LOCAL_ONLY" == false ]]; then
+  if ! resolved_principal_id=$(az ad sp show --id "$identity_id" --query id --output tsv); then
+    echo "Could not resolve the GitHub deployment service principal in the signed-in tenant." >&2
+    exit 1
+  fi
+  if [[ ! "$resolved_principal_id" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+    echo "Azure returned an invalid service principal object ID." >&2
+    exit 1
+  fi
+  if [[ -n "$TERRAFORM_PRINCIPAL_ID" && "${resolved_principal_id,,}" != "${TERRAFORM_PRINCIPAL_ID,,}" ]]; then
+    echo "--terraform-principal-id must be the service principal object ID, not its application/client ID." >&2
+    exit 2
+  fi
+  TERRAFORM_PRINCIPAL_ID="$resolved_principal_id"
+fi
 
 echo "Ensuring resource group exists: $RESOURCE_GROUP"
 az group create \
@@ -161,6 +197,7 @@ az storage account update \
   --name "$STORAGE_ACCOUNT" \
   --resource-group "$RESOURCE_GROUP" \
   --default-action Deny \
+  --public-network-access Enabled \
   --bypass AzureServices \
   --output none
 
@@ -240,6 +277,10 @@ fi
 cat <<EOF
 
 Terraform backend is ready.
+
+The backend permits the bootstrap machine's IP and any existing firewall rules.
+GitHub workflows temporarily open runner access and restore the prior settings.
+Azure role propagation can take several minutes; verify access in a workflow run.
 
 Run this command from the repository root:
 
